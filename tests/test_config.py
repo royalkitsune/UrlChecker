@@ -38,10 +38,18 @@ def test_bad_visibility(env):
 
 def test_urlscan_timeout_has_a_minimum(env):
     env.setenv("URLSCAN_TIMEOUT_SECONDS", "10")
-    with pytest.raises(ConfigError, match="at least 15"):
+    with pytest.raises(ConfigError, match="between 15 and 600"):
         load_settings()
     env.setenv("URLSCAN_TIMEOUT_SECONDS", "15")
     assert load_settings().urlscan_timeout_seconds == 15
+
+
+def test_urlscan_timeout_has_a_maximum(env):
+    env.setenv("URLSCAN_TIMEOUT_SECONDS", "601")
+    with pytest.raises(ConfigError, match="between 15 and 600"):
+        load_settings()
+    env.setenv("URLSCAN_TIMEOUT_SECONDS", "600")
+    assert load_settings().urlscan_timeout_seconds == 600
 
 
 @pytest.mark.parametrize("value", ["nan", "inf"])

@@ -66,8 +66,11 @@ def build_embed(
         colour=COLORS[verdict],
     )
     for result in results:
-        lines = [f"{ICONS[result.verdict]} {result.details}"]
+        verdict_line, _, more = result.details.partition("\n")
+        lines = [f"{ICONS[result.verdict]} {verdict_line}"]
         lines += [f"• {t}" for t in result.threats]
+        if more:
+            lines.append(more)
         if result.report_url:
             lines.append(f"[More details]({result.report_url})")
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
@@ -97,6 +100,11 @@ def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
                 if len(lines) > 2 + keep:
                     value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])
                     embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
+    # Descriptions hold the defanged URL; shorten them before cutting field text.
+    if sum(len(e) for e in embeds) > MESSAGE_LIMIT:
+        for embed in embeds:
+            if embed.description and len(embed.description) > 300:
+                embed.description = embed.description[:299] + "…"
     # Still too long (several very long URLs): cut the longest fields' text until it fits.
     over = sum(len(e) for e in embeds) - MESSAGE_LIMIT
     fields = sorted(

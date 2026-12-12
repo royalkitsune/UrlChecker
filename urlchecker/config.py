@@ -12,6 +12,7 @@ from .scanners.urlscan import VISIBILITIES as URLSCAN_VISIBILITIES
 
 
 MIN_URLSCAN_TIMEOUT = 15.0
+MAX_URLSCAN_TIMEOUT = 600.0
 
 
 class ConfigError(RuntimeError):
@@ -43,8 +44,10 @@ def _required(name: str) -> str:
 
 def _timeout() -> float:
     value = _number("URLSCAN_TIMEOUT_SECONDS", 90.0)
-    if value < MIN_URLSCAN_TIMEOUT:
-        raise ConfigError(f"URLSCAN_TIMEOUT_SECONDS must be at least {MIN_URLSCAN_TIMEOUT:g}.")
+    if not MIN_URLSCAN_TIMEOUT <= value <= MAX_URLSCAN_TIMEOUT:
+        raise ConfigError(
+            f"URLSCAN_TIMEOUT_SECONDS must be between {MIN_URLSCAN_TIMEOUT:g} and {MAX_URLSCAN_TIMEOUT:g}."
+        )
     return value
 
 

@@ -401,6 +401,25 @@ def test_fit_to_message_trims_long_fields():
     assert value.startswith("⛔ urlscan.io flagged") and value.endswith(f"/result/{UUID}/)")
 
 
+def test_fit_to_message_keeps_first_threat_bullet():
+    from urlchecker.embeds import MESSAGE_LIMIT, fit_to_message
+    url = "https://a.example/"
+    result = parse_result(url, UUID, PHISH)
+    result.threats = ["phishing", "malware"]
+    result.details += "".join("\n" + "x" * 300 for _ in range(4))
+    embeds = fit_to_message([build_embed(url, [result], []) for _ in range(5)])
+    assert sum(len(e) for e in embeds) <= MESSAGE_LIMIT
+    assert "• " in embeds[0].fields[0].value
+
+
+def test_fit_to_message_shortens_long_descriptions():
+    import discord
+    from urlchecker.embeds import MESSAGE_LIMIT, fit_to_message
+    embeds = fit_to_message([discord.Embed(description="d" * 2000) for _ in range(5)])
+    assert sum(len(e) for e in embeds) <= MESSAGE_LIMIT
+    assert len(embeds[0].description) == 300 and embeds[0].description.endswith("…")
+
+
 def _result(verdict):
     from urlchecker.scanners import ScanResult
     return ScanResult("x", "https://a.example/", verdict)
