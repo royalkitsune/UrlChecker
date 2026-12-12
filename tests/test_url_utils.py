@@ -28,3 +28,19 @@ def test_long_url_embed_stays_under_discord_limits():
 
     embed = build_embed(normalize_url("http://a.b/" + "." * 2030), [], [])
     assert len(embed.description) <= 4096 and len(embed) <= 6000
+
+
+def test_extract_urls():
+    from urlchecker.url_utils import extract_urls
+
+    text = (
+        "look at https://Evil.example/login, and (http://a.example/x) or "
+        "<https://wiki.example/Foo_(bar)> again https://evil.example/login! plain.example ftp://x.example"
+    )
+    assert extract_urls(text, 5) == [
+        "https://evil.example/login",
+        "http://a.example/x",
+        "https://wiki.example/Foo_(bar)",
+    ]
+    assert extract_urls(text, 1) == ["https://evil.example/login"]
+    assert extract_urls("", 5) == [] and extract_urls(None, 5) == []

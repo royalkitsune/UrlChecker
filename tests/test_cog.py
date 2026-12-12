@@ -51,7 +51,7 @@ async def test_scan_flow_and_cooldown():
     ctx = FakeCtx()
     await call(cog, ctx, "evil.example")
     assert scanner.calls == ["http://evil.example/"]
-    embed = ctx.responses[-1][1]["embed"]
+    embed = ctx.responses[-1][1]["embeds"][0]
     assert "likely dangerous" in embed.title and ctx.deferred is False
 
     ctx2 = FakeCtx()
@@ -81,3 +81,35 @@ async def test_private_results_are_ephemeral():
     ctx = FakeCtx()
     await call(cog, ctx, "a.example", private=True)
     assert ctx.deferred is True and ctx.responses[-1][1]["ephemeral"] is True
+
+
+async def test_message_command_scans_each_link_privately():
+    cog, scanner = make_cog(daily=100)
+    ctx = FakeCtx()
+    msg = SimpleNamespace(content="see https://a.example/ and https://b.example/x.")
+    await cog.scan_message.callback(cog, ctx, msg)
+    assert scanner.calls == ["https://a.example/", "https://b.example/x"]
+    assert ctx.deferred is True and len(ctx.responses[-1][1]["embeds"]) == 2
+    assert cog.limiter._count == 2
+
+
+async def test_message_command_without_links():
+    cog, scanner = make_cog()
+    ctx = FakeCtx()
+    await cog.scan_message.callback(cog, ctx, SimpleNamespace(content="no links here"))
+    assert "couldn't find" in ctx.responses[0][0] and scanner.calls == []
+
+
+async def test_message_command_respects_daily_cap():
+    cog, scanner = make_cog(daily=1)
+    ctx = FakeCtx()
+    await cog.scan_message.callback(cog, ctx, SimpleNamespace(content="https://a.example https://b.example"))
+    assert "limit" in ctx.responses[0][0] and scanner.calls == []
+
+
+async def test_registers_both_commands_and_minimal_intents():
+    cog, _ = make_cog()
+    names = {c.name: type(c).__name__ for c in cog.get_commands()}
+    assert names == {"scan": "SlashCommand", "Scan links": "MessageCommand"}
+    intents = discord.Intents(guilds=True)
+    assert intents.guilds and not intents.messages and not intents.message_content

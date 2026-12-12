@@ -30,14 +30,15 @@ class RateLimiter:
             return 0.0
         return max(0.0, self.cooldown_seconds - (self._clock() - last))
 
-    def daily_limit_reached(self) -> bool:
+    def daily_limit_reached(self, wanted: int = 1) -> bool:
+        """True when ``wanted`` more scans would go over today's cap."""
         self._roll_day()
-        return self.daily_limit > 0 and self._count >= self.daily_limit
+        return self.daily_limit > 0 and self._count + wanted > self.daily_limit
 
-    def record(self, user_id: int) -> None:
+    def record(self, user_id: int, scans: int = 1) -> None:
         self._roll_day()
         self._last_use[user_id] = self._clock()
-        self._count += 1
+        self._count += scans
 
     def _roll_day(self) -> None:
         day = self._today()

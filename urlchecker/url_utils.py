@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit, urlunsplit
 
 MAX_URL_LENGTH = 2048
@@ -38,3 +39,29 @@ def normalize_url(raw: str) -> str:
     url = urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
     # A backtick would break out of the code span the URL is shown in.
     return url.replace("`", "%60")
+
+
+# Discord only turns http(s) links into clickable links, so those are what we look for.
+_LINK = re.compile(r"https?://[^\s<>|]+", re.IGNORECASE)
+_TRAILING = ".,;:!?'\")]*_~"
+
+
+def extract_urls(text: str, limit: int) -> list[str]:
+    """Return up to ``limit`` unique, normalised links found in a message."""
+    found: list[str] = []
+    for match in _LINK.finditer(text or ""):
+        candidate = match.group(0)
+        # Drop punctuation that ends a sentence, but keep a ")" that closes a "(" in the link.
+        while candidate and candidate[-1] in _TRAILING:
+            if candidate[-1] == ")" and candidate.count("(") >= candidate.count(")"):
+                break
+            candidate = candidate[:-1]
+        try:
+            url = normalize_url(candidate)
+        except InvalidURL:
+            continue
+        if url not in found:
+            found.append(url)
+            if len(found) == limit:
+                break
+    return found

@@ -51,7 +51,7 @@ def build_embed(url: str, results: list[ScanResult], errors: list[str]) -> disco
         lines = [f"{ICONS[result.verdict]} {result.details}"]
         lines += [f"• {t}" for t in result.threats]
         if result.report_url:
-            lines.append(f"[Full report]({result.report_url})")
+            lines.append(f"[More details]({result.report_url})")
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
     for error in errors:
         embed.add_field(name="Problem", value=error[:1024], inline=False)

@@ -7,6 +7,8 @@ not "verified safe". The free API is for non-commercial use only.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import aiohttp
 
 from .base import ScanError, ScanResult, Scanner, Verdict
@@ -45,6 +47,15 @@ def build_request(url: str) -> dict:
     }
 
 
+TRANSPARENCY_REPORT = "https://transparencyreport.google.com/safe-browsing/search?url="
+
+
+def report_url(url: str) -> str | None:
+    """Google's free public page with Safe Browsing's status and history for a site."""
+    link = TRANSPARENCY_REPORT + quote(url, safe="")
+    return link if len(link) <= 800 else None  # a longer link wouldn't fit in the embed field
+
+
 def parse_response(url: str, payload: dict) -> ScanResult:
     matches = payload.get("matches") or []
     if not matches:
@@ -53,7 +64,10 @@ def parse_response(url: str, payload: dict) -> ScanResult:
             url=url,
             verdict=Verdict.SAFE,
             details="Not on Google's lists of known dangerous sites.",
+            report_url=report_url(url),
         )
+    # Google's rules: a warning may only be shown while its cacheDuration ("300s") is valid.
+    durations = [_seconds(m.get("cacheDuration")) for m in matches]
     threats = sorted({THREAT_LABELS.get(m.get("threatType"), m.get("threatType", "Unknown")) for m in matches})
     return ScanResult(
         scanner=SafeBrowsingScanner.name,
@@ -61,7 +75,19 @@ def parse_response(url: str, payload: dict) -> ScanResult:
         verdict=Verdict.MALICIOUS,
         threats=threats,
         details=f"Google lists this site as possibly dangerous. {ADVISORY}",
+        report_url=report_url(url),
+        cache_seconds=min((d for d in durations if d is not None), default=0.0),
     )
+
+
+def _seconds(duration: str | None) -> float | None:
+    """Parse a protobuf Duration such as "300s"; None when missing or malformed."""
+    if not duration or not duration.endswith("s"):
+        return None
+    try:
+        return float(duration[:-1])
+    except ValueError:
+        return None
 
 
 class SafeBrowsingScanner(Scanner):

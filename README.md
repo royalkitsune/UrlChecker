@@ -8,7 +8,12 @@ A small Discord bot that lets your friends check whether a link is dangerous bef
 
 The bot replies with an embed: green if the link isn't on any known threat list, red (with the threat
 types) if it is. Links in the reply are defanged (`hxxp://example[.]com`) so nobody clicks a bad one by accident.
-Add `private:True` to show the result only to yourself.
+Add `private:True` to show the result only to yourself. Each result also links to Google's free
+[Transparency Report](https://transparencyreport.google.com/safe-browsing/search) page for the site, which shows
+its current Safe Browsing status and when Google last checked it.
+
+You can also right-click (or long-press on mobile) any message and pick **Apps > Scan links**. The bot checks up to
+5 links from that message and shows the result only to you.
 
 **What it checks today:** [Google Safe Browsing](https://developers.google.com/safe-browsing), Google's lists
 of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
@@ -39,7 +44,7 @@ python bot.py
    No privileged intents are needed, so leave those switches off.
 3. Open **OAuth2 > URL Generator**, tick the `bot` and `applications.commands` scopes, and under bot permissions
    tick **Send Messages** and **Embed Links**. Open the generated URL to invite the bot to your server.
-4. Optional, for testing: put your server's ID in `DISCORD_GUILD_IDS` so `/scan` appears instantly.
+4. Optional, for testing: put your server's ID in `DISCORD_GUILD_IDS` so the commands appear instantly.
    (Turn on Developer Mode in Discord, then right-click the server and choose **Copy Server ID**.)
    Without it, the command registers globally and can take up to an hour to appear the first time.
 
@@ -70,7 +75,9 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 | `DAILY_SCAN_LIMIT` | no | `2000` | Total scans per day across everyone (`0` = no cap) |
 | `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |
 
-Cooldowns and the daily count live in memory, so they reset when the bot restarts.
+Cooldowns and the daily count live in memory, so they reset when the bot restarts. Results are reused for
+5 minutes (or less, if Google says a warning expires sooner), so repeat scans of the same link don't use API
+quota. Scanning several links with **Scan links** counts each link toward the daily limit.
 
 ## Development
 
@@ -82,8 +89,8 @@ pytest
 Layout:
 
 - `bot.py`: entry point, wires settings, scanners and the cog together
-- `urlchecker/cog.py`: the `/scan` command
-- `urlchecker/scanners/`: one module per scanning backend, all implementing `Scanner` from `base.py`
+- `urlchecker/cog.py`: the `/scan` and **Scan links** commands
+- `urlchecker/scanners/`: one module per scanning backend, all implementing `Scanner` from `base.py`; `cache.py` wraps any backend with a short result cache
 - `urlchecker/cooldown.py`, `url_utils.py`, `embeds.py`, `config.py`: helpers
 
 ### Adding another scanner

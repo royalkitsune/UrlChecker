@@ -1,4 +1,4 @@
-"""The /scan slash command."""
+"""The /scan slash command and the "Scan links" right-click command."""
 
 # No `from __future__ import annotations` here: py-cord reads the Option
 # annotations at runtime to build the slash command.
@@ -12,9 +12,13 @@ from discord.ext import commands
 from .cooldown import RateLimiter
 from .embeds import build_embed
 from .scanners import ScanError, ScanResult, Scanner
-from .url_utils import InvalidURL, normalize_url
+from .url_utils import InvalidURL, extract_urls, normalize_url
 
 log = logging.getLogger(__name__)
+
+# Most links checked from one message. Each becomes an embed, and Discord caps a
+# message at 10 embeds and 6,000 characters in total.
+MAX_LINKS_PER_MESSAGE = 5
 
 
 async def run_scanners(scanners: list[Scanner], url: str) -> tuple[list[ScanResult], list[str]]:
@@ -52,20 +56,34 @@ class ScanCog(commands.Cog):
         except InvalidURL as exc:
             await ctx.respond(f"⚠️ {exc}", ephemeral=True)
             return
+        await self._scan_and_reply(ctx, [clean], private)
 
+    @discord.message_command(name="Scan links")
+    async def scan_message(self, ctx: discord.ApplicationContext, message: discord.Message):
+        # Message commands receive the message's text even without the privileged
+        # message-content intent, so the bot never reads chat on its own.
+        urls = extract_urls(message.content, MAX_LINKS_PER_MESSAGE)
+        if not urls:
+            await ctx.respond("⚠️ I couldn't find any http:// or https:// links in that message.", ephemeral=True)
+            return
+        # Only the person who asked sees the result, so a right-click never posts in the channel.
+        await self._scan_and_reply(ctx, urls, private=True)
+
+    async def _scan_and_reply(self, ctx: discord.ApplicationContext, urls: list[str], private: bool) -> None:
         wait = self.limiter.retry_after(ctx.author.id)
         if wait > 0:
             await ctx.respond(f"⏳ Slow down a little. You can scan again in {wait:.0f}s.", ephemeral=True)
             return
-        if self.limiter.daily_limit_reached():
+        if self.limiter.daily_limit_reached(len(urls)):
             await ctx.respond("⏳ The bot has hit its scan limit for today. Try again tomorrow.", ephemeral=True)
             return
 
-        self.limiter.record(ctx.author.id)
+        self.limiter.record(ctx.author.id, len(urls))
         await ctx.defer(ephemeral=private)
-        results, errors = await run_scanners(self.scanners, clean)
+        outcomes = await asyncio.gather(*(run_scanners(self.scanners, u) for u in urls))
+        embeds = [build_embed(u, results, errors) for u, (results, errors) in zip(urls, outcomes)]
         try:
-            await ctx.followup.send(embed=build_embed(clean, results, errors), ephemeral=private)
+            await ctx.followup.send(embeds=embeds, ephemeral=private)
         except discord.HTTPException:
             # Without this the user is left looking at "thinking..." forever.
             log.exception("Couldn't send the scan result")
