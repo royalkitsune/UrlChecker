@@ -25,13 +25,17 @@ class DailyCounter:
         self._roll_day()
         return self.limit <= 0 or self.count + wanted <= self.limit
 
-    def record(self, uses: int = 1) -> None:
+    def record(self, uses: int = 1) -> str:
+        """Count ``uses`` against today and return the day they were counted on."""
         self._roll_day()
         self.count += uses
+        return self._day
 
-    def release(self, uses: int = 1) -> None:
-        """Give back uses that turned out not to count."""
-        self.count = max(0, self.count - uses)
+    def release(self, day: str, uses: int = 1) -> None:
+        """Give back uses recorded on ``day`` that turned out not to count."""
+        self._roll_day()
+        if day == self._day:  # after midnight the old day's uses are already gone
+            self.count = max(0, self.count - uses)
 
     def _roll_day(self) -> None:
         day = self._today()

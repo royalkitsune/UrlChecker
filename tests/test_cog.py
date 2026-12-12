@@ -259,3 +259,10 @@ async def test_footer_only_claims_a_live_scan_when_one_ran():
     ctx = EditableCtx()
     await call(cog, ctx, "evil.example")
     assert "live page scan" not in ctx.responses[-1][1]["embeds"][0].footer.text
+
+
+async def test_footer_skips_live_scan_claim_when_urlscan_refused():
+    cog = live_cog(Clean(), Live(verdict=Verdict.UNKNOWN))
+    ctx = EditableCtx()
+    await call(cog, ctx, "a.example")
+    assert "live page scan" not in ctx.edits[0]["embeds"][0].footer.text

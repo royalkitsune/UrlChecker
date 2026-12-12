@@ -38,7 +38,8 @@ VISIBILITIES = ("private", "unlisted", "public")
 # this, or any category such as "phishing", counts as flagged.
 FLAG_SCORE = 0
 
-REUSED = "Reused a scan of this link from the last {hours} {unit}."
+REUSED = "Reused a scan from the last {window} that flagged this link."
+REUSE_CANDIDATES = 3  # most recent scans of the link to check for a flagged one
 
 LIMIT_REACHED = "Live scan limit reached for today. Try again tomorrow."
 
@@ -55,6 +56,22 @@ def _clean(text: str, limit: int = 100) -> str:
     text = re.sub(r"(?i)http", "hxxp", text)  # page text can't become a clickable link
     text = discord.utils.escape_markdown(text).replace("]", "\\]")
     return discord.utils.escape_mentions(text)
+
+
+def _window(hours: float) -> str:
+    """24 -> "24 hours", 1 -> "hour", 0.25 -> "15 minutes"."""
+    if hours < 1:
+        minutes = max(1, round(hours * 60))
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return "hour" if hours == 1 else f"{hours:g} hours"
+
+
+def _reset_after(resp: aiohttp.ClientResponse) -> float:
+    """Seconds until urlscan's rate limit resets, from its X-Rate-Limit-Reset-After header."""
+    try:
+        return max(float(resp.headers.get("X-Rate-Limit-Reset-After", "60")), 1.0)
+    except ValueError:
+        return 60.0
 
 
 def _capitalize(text: str) -> str:
@@ -172,42 +189,41 @@ class UrlscanScanner(HttpScanner):
             raise ScanError("urlscan.io sent an unexpected reply. Try again later.") from exc
 
     async def _reuse(self, url: str) -> ScanResult | None:
-        """Return a recent scan of exactly this link, if one can be trusted.
+        """Return a recent scan of exactly this link that flagged it, if there is one.
 
-        The Search API finds public scans by anyone plus our own unlisted ones. Our own
-        scans (tagged ``urlchecker-bot``) are reused whatever they found. Someone else's scan
-        is reused only when it flagged the page: an attacker could scan their link while it
-        still looks harmless, then swap in a phishing page, so their "clean" isn't trusted.
-        Any problem here just means a fresh scan, so it never blocks the user.
+        Only a flagged result is reused. A "clean" result can't be trusted later: someone can
+        get a page scanned while it looks harmless (through this bot or on the website), then
+        swap in a phishing page. So clean links always get a fresh scan, and reuse saves quota
+        and time on links that are already known to be bad. Any problem here just means a
+        fresh scan, so it never blocks the user.
         """
         if self.reuse_hours <= 0:
             return None
-        hours = max(1, round(self.reuse_hours))  # urlscan date math takes whole hours
+        minutes = max(1, round(self.reuse_hours * 60))
         escaped = url.replace("\\", "\\\\").replace('"', '\\"')
-        query = f'task.url.keyword:"{escaped}" AND date:>now-{hours}h'
+        query = f'task.url.keyword:"{escaped}" AND date:>now-{minutes}m'
         session = await self._get_session()
         try:
-            async with session.get(SEARCH_ENDPOINT, headers=self._headers, params={"q": query, "size": "10"}) as resp:
+            params = {"q": query, "size": str(REUSE_CANDIDATES)}
+            async with session.get(SEARCH_ENDPOINT, headers=self._headers, params=params) as resp:
                 if resp.status != 200:
                     log.info("urlscan.io search returned HTTP %s; scanning fresh", resp.status)
                     return None
                 hits = (await resp.json()).get("results") or []
-            ours = [h for h in hits if TAG in ((h.get("task") or {}).get("tags") or [])]
-            hit = (ours or hits or [None])[0]
-            uuid = hit and ((hit.get("task") or {}).get("uuid") or hit.get("_id"))
-            if not uuid:
-                return None
-            async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
-                if resp.status != 200:
-                    return None
-                result = parse_result(url, uuid, await resp.json())
+            for hit in hits[:REUSE_CANDIDATES]:
+                uuid = (hit.get("task") or {}).get("uuid") or hit.get("_id")
+                if not uuid:
+                    continue
+                async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
+                    if resp.status != 200:
+                        continue
+                    result = parse_result(url, uuid, await resp.json())
+                if result.verdict is Verdict.MALICIOUS:
+                    result.details += "\n" + REUSED.format(window=_window(self.reuse_hours))
+                    return result
         except (aiohttp.ClientError, TimeoutError, ValueError, AttributeError) as exc:
             log.info("urlscan.io search failed (%r); scanning fresh", exc)
-            return None
-        if not ours and result.verdict is not Verdict.MALICIOUS:
-            return None  # someone else's clean scan: scan fresh instead
-        result.details += "\n" + REUSED.format(hours=hours, unit="hour" if hours == 1 else "hours")
-        return result
+        return None
 
     async def _submit(self, url: str) -> str | ScanResult:
         """Start a scan. Returns its id, or a final result when urlscan refuses the link."""
@@ -218,15 +234,18 @@ class UrlscanScanner(HttpScanner):
                 raise ScanError(LIMIT_REACHED)
             # Take the slot before sending, so two scans at once can't both squeeze past the cap.
             # It's given back below unless urlscan accepted the scan (only accepted scans use quota).
-            if self.budget is not None:
-                self.budget.record()
-            submitted: str | ScanResult | None = None
+            day = self.budget.record() if self.budget is not None else None
             try:
                 submitted = await self._post(url)
-                return submitted
-            finally:
-                if self.budget is not None and not isinstance(submitted, str):
-                    self.budget.release()
+            except ScanError:
+                if self.budget is not None:
+                    self.budget.release(day)
+                raise
+            # A refused link (HTTP 400) didn't use quota. On a cancel or network error the scan
+            # may already have been accepted, so the slot stays counted to be safe.
+            if self.budget is not None and not isinstance(submitted, str):
+                self.budget.release(day)
+            return submitted
 
     async def _post(self, url: str) -> str | ScanResult:
         session = await self._get_session()
@@ -265,7 +284,10 @@ class UrlscanScanner(HttpScanner):
                     raise ScanError("The scan was removed.")
                 if resp.status not in (404, 429):
                     raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
-            if self._clock() + self.poll_interval > deadline:
+                wait = self.poll_interval
+                if resp.status == 429:  # the result-fetch limit: wait for its reset, don't hammer it
+                    wait = max(wait, _reset_after(resp))
+            if self._clock() + wait > deadline:
                 return ScanResult(
                     self.name,
                     url,
@@ -274,14 +296,10 @@ class UrlscanScanner(HttpScanner):
                     report_url=REPORT_URL.format(uuid=uuid),
                     cache_seconds=0,
                 )
-            await self._sleep(self.poll_interval)
+            await self._sleep(wait)
 
     def _pause(self, resp: aiohttp.ClientResponse) -> None:
-        try:
-            wait = float(resp.headers.get("X-Rate-Limit-Reset-After", "60"))
-        except ValueError:
-            wait = 60.0
-        self._paused_until = self._clock() + max(wait, 1.0)
+        self._paused_until = self._clock() + _reset_after(resp)
 
     @staticmethod
     async def _message(resp: aiohttp.ClientResponse) -> str:

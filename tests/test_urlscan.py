@@ -230,10 +230,16 @@ def test_daily_counter_rolls_over():
     day = ["2026-12-12"]
     c = DailyCounter(1, today=lambda: day[0])
     assert c.available()
-    c.record()
+    recorded_on = c.record()
     assert not c.available()
+    c.release(recorded_on)
+    assert c.available()
+    c.record()
     day[0] = "2026-12-13"
     assert c.available()
+    c.record()
+    c.release(recorded_on)  # yesterday's slot: today's count is untouched
+    assert c.count == 1
     assert DailyCounter(0).available()  # 0 means no cap
 
 
@@ -259,25 +265,24 @@ def test_five_links_fit_in_one_message():
     assert sum(len(e) for e in embeds) <= 6000
 
 
-async def test_reuses_our_own_recent_scan_without_submitting(fake_api, make_scanner):
-    fake_api["search_hits"] = [
-        {"task": {"uuid": "someone-else", "tags": []}},
-        {"task": {"uuid": UUID, "tags": ["urlchecker-bot"]}},
-    ]
-    fake_api["results"] = [(200, CLEAN)]
+async def test_reuses_a_recent_flagged_scan_without_submitting(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": "older-clean"}}, {"task": {"uuid": UUID}}]
+    fake_api["results"] = [(200, CLEAN), (200, PHISH)]
     scanner, t = make_scanner(budget=DailyCounter(10))
     r = await scanner.scan("https://example.com/")
-    assert r.verdict is Verdict.SAFE and "Reused a scan of this link from the last 24 hours." in r.details
+    assert r.verdict is Verdict.MALICIOUS and "Reused a scan from the last 24 hours that flagged this link." in r.details
     assert r.report_url.endswith(f"{UUID}/")
     assert fake_api["submits"] == [] and t.sleeps == [] and scanner.budget.count == 0
     headers, query = fake_api["searches"][0]
     assert headers["API-Key"] == "secret-key"
-    assert query == {"q": 'task.url.keyword:"https://example.com/" AND date:>now-24h', "size": "10"}
+    assert query == {"q": 'task.url.keyword:"https://example.com/" AND date:>now-1440m', "size": "3"}
 
 
-async def test_someone_elses_clean_scan_is_not_trusted(fake_api, make_scanner):
-    # An attacker can scan their link while it still looks harmless, then swap in a phishing page.
-    fake_api["search_hits"] = [{"task": {"uuid": UUID, "tags": []}}]
+@pytest.mark.parametrize("tags", [[], ["urlchecker-bot"]])
+async def test_clean_scans_are_never_reused(fake_api, make_scanner, tags):
+    # Someone can get a page scanned while it looks harmless (even through this bot, which is
+    # what the tag would mean), then swap in a phishing page, so a reused "clean" isn't trusted.
+    fake_api["search_hits"] = [{"task": {"uuid": UUID, "tags": tags}}]
     fake_api["results"] = [(200, CLEAN), (200, PHISH)]
     scanner, _ = make_scanner()
     r = await scanner.scan("https://example.com/")
@@ -285,13 +290,14 @@ async def test_someone_elses_clean_scan_is_not_trusted(fake_api, make_scanner):
     assert len(fake_api["submits"]) == 1
 
 
-async def test_someone_elses_flagged_scan_is_reused(fake_api, make_scanner):
+@pytest.mark.parametrize("hours, text, minutes", [(1, "the last hour", 60), (0.25, "the last 15 minutes", 15)])
+async def test_reuse_window(fake_api, make_scanner, hours, text, minutes):
     fake_api["search_hits"] = [{"task": {"uuid": UUID}}]
     fake_api["results"] = [(200, PHISH)]
-    scanner, _ = make_scanner(reuse_hours=1)
+    scanner, _ = make_scanner(reuse_hours=hours)
     r = await scanner.scan("https://example.com/")
-    assert r.verdict is Verdict.MALICIOUS and "from the last 1 hour." in r.details
-    assert fake_api["submits"] == []
+    assert f"from {text} that flagged" in r.details
+    assert fake_api["searches"][0][1]["q"].endswith(f"date:>now-{minutes}m")
 
 
 async def test_daily_budget_holds_under_concurrency(fake_api, make_scanner):
@@ -309,7 +315,7 @@ async def test_garbled_reply_is_a_friendly_error(fake_api, make_scanner):
     scanner, _ = make_scanner(budget=DailyCounter(5))
     with pytest.raises(ScanError, match="unexpected reply"):
         await scanner.scan("https://a.example/")
-    assert scanner.budget.count == 0
+    assert scanner.budget.count == 1  # urlscan answered 200, so the scan may have used quota
 
 
 def test_safe_result_lists_no_threats():
@@ -345,3 +351,10 @@ async def test_reuse_can_be_turned_off(fake_api, make_scanner):
     scanner, _ = make_scanner(reuse_hours=0)
     await scanner.scan("https://example.com/")
     assert fake_api["searches"] == [] and len(fake_api["submits"]) == 1
+
+
+async def test_result_rate_limit_waits_for_reset(fake_api, make_scanner):
+    fake_api["results"] = [(429, {}), (200, CLEAN)]
+    scanner, t = make_scanner(reuse_hours=0)
+    await scanner.scan("https://example.com/")
+    assert t.sleeps == [10.0, 60.0]  # no X-Rate-Limit-Reset-After header: wait a minute

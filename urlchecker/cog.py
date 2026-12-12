@@ -139,6 +139,7 @@ class ScanCog(commands.Cog):
 
     def _embeds(self, reports: dict[str, "Report"], private: bool) -> list[discord.Embed]:
         slow_names = {s.name for s in self.slow}
+        answered = (Verdict.SAFE, Verdict.MALICIOUS)
         return [
             # The footer only mentions a live scan for links that actually got one.
             build_embed(
@@ -146,7 +147,8 @@ class ScanCog(commands.Cog):
                 r.results,
                 r.errors,
                 r.notes + ([(s.name, SCANNING) for s in self.slow] if r.pending else []),
-                live_scan=any(x.scanner in slow_names for x in r.results),
+                # Only when a live scan actually judged the page, not when it was refused or slow.
+                live_scan=any(x.scanner in slow_names and x.verdict in answered for x in r.results),
             )
             for u, r in reports.items()
         ]
