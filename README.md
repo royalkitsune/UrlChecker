@@ -85,7 +85,7 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 | `URLSCAN_API_KEY` | no | | urlscan.io key; leave empty to skip live scans |
 | `URLSCAN_VISIBILITY` | no | `unlisted` | `unlisted`, `private` or `public` |
 | `URLSCAN_DAILY_LIMIT` | no | `500` | urlscan.io scans per day across everyone (`0` = no cap) |
-| `URLSCAN_CACHE_SECONDS` | no | `3600` | How long a urlscan.io result is reused |
+| `URLSCAN_CACHE_SECONDS` | no | `3600` | How long the bot remembers a flagged urlscan.io result (clean results are never kept) |
 | `URLSCAN_TIMEOUT_SECONDS` | no | `90` | How long to wait for a live scan before giving up |
 | `URLSCAN_REUSE_HOURS` | no | `24` | Reuse a urlscan.io scan of the same link that flagged it, from this many hours back (`0` = always scan fresh) |
 | `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |

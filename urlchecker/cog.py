@@ -11,7 +11,7 @@ import discord
 from discord.ext import commands
 
 from .cooldown import RateLimiter
-from .embeds import build_embed
+from .embeds import build_embed, fit_to_message
 from .scanners import ScanError, ScanResult, Scanner, Verdict
 from .url_utils import InvalidURL, extract_urls, normalize_url
 
@@ -114,7 +114,7 @@ class ScanCog(commands.Cog):
                 report.pending = True
                 pending.append(url)
 
-        message = await self._send(ctx, self._embeds(reports, private), private)
+        message = await self._send(ctx, self._embeds(reports), private)
         if not pending or message is None:
             return
 
@@ -127,9 +127,19 @@ class ScanCog(commands.Cog):
             report.results += results
             report.errors += errors
         try:
-            await message.edit(embeds=self._embeds(reports, private))
+            await message.edit(embeds=self._embeds(reports))
         except discord.HTTPException:
             log.exception("Couldn't update the scan result with the live scan")
+            # Don't leave "Scanning..." showing forever: swap it for a short problem line.
+            slow_names = {s.name for s in self.slow}
+            for report in reports.values():
+                if any(r.scanner in slow_names for r in report.results):
+                    report.results = [r for r in report.results if r.scanner not in slow_names]
+                    report.errors.append("Couldn't show the live scan result. Please try again.")
+            try:
+                await message.edit(embeds=self._embeds(reports))
+            except discord.HTTPException:
+                log.exception("Couldn't replace the scanning placeholder")
 
     async def _run_slow(self, url: str) -> tuple[list[ScanResult], list[str]]:
         try:
@@ -137,10 +147,10 @@ class ScanCog(commands.Cog):
         except TimeoutError:
             return [], [f"{s.name}: the live scan took too long." for s in self.slow]
 
-    def _embeds(self, reports: dict[str, "Report"], private: bool) -> list[discord.Embed]:
+    def _embeds(self, reports: dict[str, "Report"]) -> list[discord.Embed]:
         slow_names = {s.name for s in self.slow}
         answered = (Verdict.SAFE, Verdict.MALICIOUS)
-        return [
+        return fit_to_message([
             # The footer only mentions a live scan for links that actually got one.
             build_embed(
                 u,
@@ -151,7 +161,7 @@ class ScanCog(commands.Cog):
                 live_scan=any(x.scanner in slow_names and x.verdict in answered for x in r.results),
             )
             for u, r in reports.items()
-        ]
+        ])
 
     async def _send(self, ctx: discord.ApplicationContext, embeds: list[discord.Embed], private: bool):
         try:

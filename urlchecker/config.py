@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
+from .scanners.urlscan import VISIBILITIES as URLSCAN_VISIBILITIES
+
 
 class ConfigError(RuntimeError):
     """Raised when a required setting is missing or invalid."""
@@ -48,7 +50,6 @@ def _number(name: str, default: float, cast=float):
     return value
 
 
-from .scanners.urlscan import VISIBILITIES as URLSCAN_VISIBILITIES
 
 
 def load_settings() -> Settings:

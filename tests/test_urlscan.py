@@ -358,3 +358,53 @@ async def test_result_rate_limit_waits_for_reset(fake_api, make_scanner):
     scanner, t = make_scanner(reuse_hours=0)
     await scanner.scan("https://example.com/")
     assert t.sleeps == [10.0, 60.0]  # no X-Rate-Limit-Reset-After header: wait a minute
+
+
+def test_clean_live_results_are_not_cached():
+    assert parse_result("https://a.example/", UUID, CLEAN).cache_seconds == 0
+    assert parse_result("https://a.example/", UUID, PHISH).cache_seconds is None
+
+
+async def test_no_search_while_paused_or_out_of_budget(fake_api, make_scanner):
+    fake_api["submit_status"] = 429
+    scanner, _ = make_scanner()
+    with pytest.raises(ScanError):
+        await scanner.scan("https://a.example/")
+    with pytest.raises(ScanError):
+        await scanner.scan("https://a.example/")
+    assert len(fake_api["searches"]) == 1  # the second scan didn't search during the pause
+
+    fake_api["submit_status"] = 200
+    full = DailyCounter(1)
+    full.record()
+    scanner2, _ = make_scanner(budget=full)
+    with pytest.raises(ScanError, match="limit reached for today"):
+        await scanner2.scan("https://b.example/")
+    assert len(fake_api["searches"]) == 1
+
+
+async def test_timeout_counts_from_the_start_of_the_scan(fake_api, make_scanner):
+    scanner, t = make_scanner(timeout=30)
+    t.now = 0
+    real_reuse = scanner._reuse
+
+    async def slow_reuse(url):
+        t.now += 20  # a slow search uses up part of the time
+        return await real_reuse(url)
+
+    scanner._reuse = slow_reuse
+    r = await scanner.scan("https://slow.example/")
+    assert "taking a while" in r.details and t.now <= 30
+
+
+def test_fit_to_message_trims_long_fields():
+    from urlchecker.embeds import MESSAGE_LIMIT, fit_to_message
+    long_page = {"verdicts": PHISH["verdicts"], "data": PHISH["data"],
+                 "page": dict(PHISH["page"], title="t" * 500, domain="d" * 200 + ".example")}
+    url = "https://" + "a" * 2000 + ".example/"
+    result = parse_result(url, UUID, long_page)
+    result.details += "".join("\n" + "x" * 60 for _ in range(4))
+    embeds = fit_to_message([build_embed(url, [result], []) for _ in range(5)])
+    assert sum(len(e) for e in embeds) <= MESSAGE_LIMIT
+    value = embeds[0].fields[0].value
+    assert value.startswith("⛔ urlscan.io flagged") and value.endswith(f"/result/{UUID}/)")

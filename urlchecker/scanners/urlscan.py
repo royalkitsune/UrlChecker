@@ -138,6 +138,8 @@ def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
         threats=[_capitalize(_clean(c, 40)) for c in categories[:5]] if flagged else [],
         details="\n".join(lines),
         report_url=REPORT_URL.format(uuid=uuid),
+        # A clean verdict isn't kept: the page can be swapped for phishing after the scan.
+        cache_seconds=None if flagged else 0,
     )
 
 
@@ -175,6 +177,8 @@ class UrlscanScanner(HttpScanner):
         self._paused_until = 0.0  # set after a 429, from urlscan's X-Rate-Limit-Reset-After
 
     async def scan(self, url: str) -> ScanResult:
+        # The whole scan (reuse check, submit and polling) fits in ``timeout`` seconds.
+        deadline = self._clock() + self.timeout
         try:
             reused = await self._reuse(url)
             if reused is not None:
@@ -182,7 +186,7 @@ class UrlscanScanner(HttpScanner):
             submitted = await self._submit(url)
             if isinstance(submitted, ScanResult):
                 return submitted
-            return await self._poll(url, submitted)
+            return await self._poll(url, submitted, deadline)
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise ScanError("Couldn't reach urlscan.io right now. Try again in a moment.") from exc
         except (ValueError, AttributeError) as exc:  # a garbled reply, e.g. during an outage
@@ -197,8 +201,10 @@ class UrlscanScanner(HttpScanner):
         and time on links that are already known to be bad. Any problem here just means a
         fresh scan, so it never blocks the user.
         """
-        if self.reuse_hours <= 0:
+        if self.reuse_hours <= 0 or self._clock() < self._paused_until:
             return None
+        if self.budget is not None and not self.budget.available():
+            return None  # no scan would follow anyway, so don't spend search quota
         minutes = max(1, round(self.reuse_hours * 60))
         escaped = url.replace("\\", "\\\\").replace('"', '\\"')
         query = f'task.url.keyword:"{escaped}" AND date:>now-{minutes}m'
@@ -272,21 +278,24 @@ class UrlscanScanner(HttpScanner):
                 raise ScanError("Live scan limit reached. Try again later.")
             raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
 
-    async def _poll(self, url: str, uuid: str) -> ScanResult:
+    async def _poll(self, url: str, uuid: str, deadline: float) -> ScanResult:
         session = await self._get_session()
-        deadline = self._clock() + self.timeout
         await self._sleep(self.first_wait)
         while True:
-            async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
-                if resp.status == 200:
-                    return parse_result(url, uuid, await resp.json())
-                if resp.status == 410:
-                    raise ScanError("The scan was removed.")
-                if resp.status not in (404, 429):
-                    raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
-                wait = self.poll_interval
-                if resp.status == 429:  # the result-fetch limit: wait for its reset, don't hammer it
-                    wait = max(wait, _reset_after(resp))
+            wait = self.poll_interval
+            try:
+                async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
+                    if resp.status == 200:
+                        return parse_result(url, uuid, await resp.json())
+                    if resp.status == 410:
+                        raise ScanError("The scan was removed.")
+                    if resp.status not in (404, 429):
+                        raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
+                    if resp.status == 429:  # the result-fetch limit: wait for its reset, don't hammer it
+                        wait = max(wait, _reset_after(resp))
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                # The scan exists and used quota, so keep trying; the user still gets the report link.
+                log.info("urlscan.io result check failed (%r); trying again", exc)
             if self._clock() + wait > deadline:
                 return ScanResult(
                     self.name,

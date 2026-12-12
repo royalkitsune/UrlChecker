@@ -71,3 +71,24 @@ def build_embed(
         embed.add_field(name="Problem", value=error[:1024], inline=False)
     embed.set_footer(text=LIVE_FOOTER if live_scan else FOOTER)
     return embed
+
+
+MESSAGE_LIMIT = 6000  # Discord's limit on the total text of all embeds in one message
+
+
+def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
+    """Shorten fields until all embeds fit in one Discord message.
+
+    Each long field keeps its first line (the verdict) and last line (the report link); the
+    lines in between go first. Only several long links with full urlscan.io details need it.
+    """
+    for keep in (1, 0):
+        if sum(len(e) for e in embeds) <= MESSAGE_LIMIT:
+            break
+        for embed in embeds:
+            for i, f in enumerate(embed.fields):
+                lines = f.value.split("\n")
+                if len(lines) > 2 + keep:
+                    value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])
+                    embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
+    return embeds

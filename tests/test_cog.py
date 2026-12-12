@@ -266,3 +266,20 @@ async def test_footer_skips_live_scan_claim_when_urlscan_refused():
     ctx = EditableCtx()
     await call(cog, ctx, "a.example")
     assert "live page scan" not in ctx.edits[0]["embeds"][0].footer.text
+
+
+async def test_failed_edit_replaces_the_scanning_line():
+    cog = live_cog(Clean(), Live())
+    ctx = EditableCtx()
+    calls = []
+
+    async def flaky_edit(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad Request"), "too long")
+
+    ctx._edit = flaky_edit
+    await call(cog, ctx, "a.example")
+    final = calls[-1]["embeds"][0]
+    assert len(calls) == 2 and "Couldn't show the live scan result" in field(final, "Problem")
+    assert "Scanning" not in str([f.value for f in final.fields])
