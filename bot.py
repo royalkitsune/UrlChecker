@@ -9,8 +9,8 @@ import discord
 
 from urlchecker.cog import ScanCog
 from urlchecker.config import ConfigError, load_settings
-from urlchecker.cooldown import RateLimiter
-from urlchecker.scanners import CachedScanner, SafeBrowsingScanner, Scanner
+from urlchecker.cooldown import DailyCounter, RateLimiter
+from urlchecker.scanners import CachedScanner, SafeBrowsingScanner, Scanner, UrlscanScanner
 
 
 def main() -> None:
@@ -27,10 +27,24 @@ def main() -> None:
 
     # Results are reused for 5 minutes so repeat scans of a link don't use API quota.
     scanners: list[Scanner] = [CachedScanner(SafeBrowsingScanner(settings.safe_browsing_api_key), ttl=300)]
-    # Follow-up: append CachedScanner(UrlscanScanner(...)) here once it exists.
+    if settings.urlscan_api_key:
+        # The live page scan runs only for links Safe Browsing didn't flag. Flagged results are
+        # kept for URLSCAN_CACHE_SECONDS (1 hour by default); clean results are never kept.
+        urlscan = UrlscanScanner(
+            settings.urlscan_api_key,
+            visibility=settings.urlscan_visibility,
+            budget=DailyCounter(settings.urlscan_daily_limit),
+            timeout=settings.urlscan_timeout_seconds,
+            reuse_hours=settings.urlscan_reuse_hours,
+        )
+        scanners.append(CachedScanner(urlscan, ttl=settings.urlscan_cache_seconds))
+        logging.info("urlscan.io enabled (%s scans, %s per day)", settings.urlscan_visibility, settings.urlscan_daily_limit or "no cap")
+    else:
+        logging.info("urlscan.io disabled: URLSCAN_API_KEY is not set")
 
     limiter = RateLimiter(settings.user_cooldown_seconds, settings.daily_scan_limit)
-    bot.add_cog(ScanCog(bot, scanners, limiter))
+    # Give the live scan its polling time plus a minute for the search, submit and HTTP calls.
+    bot.add_cog(ScanCog(bot, scanners, limiter, slow_timeout=settings.urlscan_timeout_seconds + 60))
 
     @bot.event
     async def on_ready():

@@ -1,7 +1,8 @@
 """The interface every scanning backend implements.
 
-To add a backend (for example urlscan.io), subclass ``Scanner``, return a
-``ScanResult`` from ``scan``, and add it to the list built in ``bot.py``.
+To add a backend, subclass ``Scanner``, return a ``ScanResult`` from ``scan``,
+and add it to the list built in ``bot.py``. Set ``slow = True`` for a backend
+that takes more than a few seconds.
 """
 
 from __future__ import annotations
@@ -9,6 +10,8 @@ from __future__ import annotations
 import abc
 import enum
 from dataclasses import dataclass, field
+
+import aiohttp
 
 
 class Verdict(enum.Enum):
@@ -35,6 +38,9 @@ class ScanError(Exception):
 
 class Scanner(abc.ABC):
     name: str = "scanner"
+    # A slow scanner (for example urlscan.io, which loads the page in a real browser)
+    # runs after the fast ones, and only for links none of them flagged.
+    slow: bool = False
 
     @abc.abstractmethod
     async def scan(self, url: str) -> ScanResult:
@@ -42,3 +48,23 @@ class Scanner(abc.ABC):
 
     async def close(self) -> None:  # pragma: no cover - optional hook
         """Release any resources held by the backend."""
+
+
+class HttpScanner(Scanner):
+    """A scanner that calls a web API through one reused aiohttp session."""
+
+    def __init__(self, timeout: float, session: aiohttp.ClientSession | None = None) -> None:
+        self._session = session
+        self._owns_session = session is None
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            # trust_env honours HTTPS_PROXY and similar settings, like curl and requests do.
+            self._session = aiohttp.ClientSession(timeout=self._timeout, trust_env=True)
+            self._owns_session = True
+        return self._session
+
+    async def close(self) -> None:
+        if self._owns_session and self._session is not None and not self._session.closed:
+            await self._session.close()

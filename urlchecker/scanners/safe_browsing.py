@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import aiohttp
 
-from .base import ScanError, ScanResult, Scanner, Verdict
+from .base import HttpScanner, ScanError, ScanResult, Verdict
 
 ENDPOINT = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
 
@@ -90,21 +90,12 @@ def _seconds(duration: str | None) -> float | None:
         return None
 
 
-class SafeBrowsingScanner(Scanner):
+class SafeBrowsingScanner(HttpScanner):
     name = "Google Safe Browsing"
 
     def __init__(self, api_key: str, session: aiohttp.ClientSession | None = None, timeout: float = 10.0):
+        super().__init__(timeout, session)
         self._api_key = api_key
-        self._session = session
-        self._owns_session = session is None
-        self._timeout = aiohttp.ClientTimeout(total=timeout)
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            # trust_env honours HTTPS_PROXY and similar settings, like curl and requests do.
-            self._session = aiohttp.ClientSession(timeout=self._timeout, trust_env=True)
-            self._owns_session = True
-        return self._session
 
     async def scan(self, url: str) -> ScanResult:
         session = await self._get_session()
@@ -125,7 +116,3 @@ class SafeBrowsingScanner(Scanner):
                 raise ScanError(f"Safe Browsing returned an error (HTTP {resp.status}). Try again later.")
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise ScanError("Couldn't reach Google Safe Browsing. Try again in a moment.") from exc
-
-    async def close(self) -> None:
-        if self._owns_session and self._session is not None and not self._session.closed:
-            await self._session.close()
