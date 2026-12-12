@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 SUBMIT_ENDPOINT = "https://urlscan.io/api/v1/scan"
 RESULT_ENDPOINT = "https://urlscan.io/api/v1/result/{uuid}/"
+SEARCH_ENDPOINT = "https://urlscan.io/api/v1/search"
 REPORT_URL = "https://urlscan.io/result/{uuid}/"
 SCREENSHOT_URL = "https://urlscan.io/screenshots/{uuid}.png"
 USER_AGENT = "UrlCheckerBot/1.1 (+https://github.com/royalkitsune/UrlChecker)"
@@ -37,6 +38,8 @@ VISIBILITIES = ("private", "unlisted", "public")
 # urlscan scores a page from -100 (legitimate) to 100 (malicious). Anything above
 # this, or any category such as "phishing", counts as flagged.
 FLAG_SCORE = 0
+
+REUSED = "Reused a scan of this link from the last {hours} hours."
 
 LIMIT_REACHED = "Live scan limit reached for today. Try again tomorrow."
 
@@ -114,6 +117,7 @@ class UrlscanScanner(Scanner):
         poll_interval: float = 5.0,
         timeout: float = 90.0,
         max_concurrent: int = 2,
+        reuse_hours: float = 24.0,
         session: aiohttp.ClientSession | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -126,6 +130,7 @@ class UrlscanScanner(Scanner):
         self.first_wait = first_wait
         self.poll_interval = poll_interval
         self.timeout = timeout
+        self.reuse_hours = reuse_hours
         self._session = session
         self._owns_session = session is None
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -142,12 +147,47 @@ class UrlscanScanner(Scanner):
 
     async def scan(self, url: str) -> ScanResult:
         try:
+            reused = await self._reuse(url)
+            if reused is not None:
+                return reused
             submitted = await self._submit(url)
             if isinstance(submitted, ScanResult):
                 return submitted
             return await self._poll(url, submitted)
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise ScanError("Couldn't reach urlscan.io right now. Try again in a moment.") from exc
+
+    async def _reuse(self, url: str) -> ScanResult | None:
+        """Return a recent scan of exactly this link, if urlscan has one.
+
+        The Search API finds public scans by anyone plus our own unlisted ones. A hit costs
+        one search and one result fetch instead of a scan, and answers instantly. Any problem
+        here just means a fresh scan, so it never blocks the user.
+        """
+        if self.reuse_hours <= 0:
+            return None
+        hours = max(1, round(self.reuse_hours))  # urlscan date math takes whole hours
+        escaped = url.replace("\\", "\\\\").replace('"', '\\"')
+        query = f'task.url.keyword:"{escaped}" AND date:>now-{hours}h'
+        session = await self._get_session()
+        try:
+            async with session.get(SEARCH_ENDPOINT, headers=self._headers, params={"q": query, "size": "1"}) as resp:
+                if resp.status != 200:
+                    log.info("urlscan.io search returned HTTP %s; scanning fresh", resp.status)
+                    return None
+                hits = (await resp.json()).get("results") or []
+            uuid = hits and ((hits[0].get("task") or {}).get("uuid") or hits[0].get("_id"))
+            if not uuid:
+                return None
+            async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
+                if resp.status != 200:
+                    return None
+                result = parse_result(url, uuid, await resp.json())
+        except (aiohttp.ClientError, TimeoutError, ValueError, AttributeError) as exc:
+            log.info("urlscan.io search failed (%r); scanning fresh", exc)
+            return None
+        result.details += "\n" + REUSED.format(hours=hours)
+        return result
 
     async def _submit(self, url: str) -> str | ScanResult:
         """Start a scan. Returns its id, or a final result when urlscan refuses the link."""

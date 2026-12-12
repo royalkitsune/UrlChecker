@@ -35,6 +35,7 @@ def main() -> None:
             visibility=settings.urlscan_visibility,
             budget=DailyCounter(settings.urlscan_daily_limit),
             timeout=settings.urlscan_timeout_seconds,
+            reuse_hours=settings.urlscan_reuse_hours,
         )
         scanners.append(CachedScanner(urlscan, ttl=settings.urlscan_cache_seconds))
         logging.info("urlscan.io enabled (%s scans, %s per day)", settings.urlscan_visibility, settings.urlscan_daily_limit or "no cap")

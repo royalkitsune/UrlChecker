@@ -17,7 +17,7 @@ You can also right-click (or long-press on mobile) any message and pick **Apps >
 
 **What it checks today:** [Google Safe Browsing](https://developers.google.com/safe-browsing), Google's lists
 of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
-phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a screenshot, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota.
+phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a screenshot, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. If urlscan.io already scanned the exact same link in the last 24 hours, the bot reuses that scan, which is instant and uses no scan quota.
 
 ## Setup
 
@@ -87,6 +87,7 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 | `URLSCAN_DAILY_LIMIT` | no | `500` | urlscan.io scans per day across everyone (`0` = no cap) |
 | `URLSCAN_CACHE_SECONDS` | no | `3600` | How long a urlscan.io result is reused |
 | `URLSCAN_TIMEOUT_SECONDS` | no | `90` | How long to wait for a live scan before giving up |
+| `URLSCAN_REUSE_HOURS` | no | `24` | Reuse an existing urlscan.io scan of the same link from this many hours back (`0` = always scan fresh) |
 | `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |
 
 Cooldowns and the daily count live in memory, so they reset when the bot restarts. Results are reused for

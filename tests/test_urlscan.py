@@ -67,7 +67,8 @@ class FakeTime:
 @pytest.fixture
 async def fake_api():
     state = {"submit_status": 200, "submit_body": {"uuid": UUID}, "submit_headers": {},
-             "results": [], "submits": [], "polls": 0}
+             "results": [], "submits": [], "polls": 0,
+             "search_status": 200, "search_hits": [], "searches": []}
 
     async def submit(request):
         state["submits"].append((dict(request.headers), dict(request.query), await request.json()))
@@ -78,7 +79,12 @@ async def fake_api():
         status, body = state["results"].pop(0) if state["results"] else (404, {"message": "not found"})
         return web.json_response(body, status=status)
 
+    async def search(request):
+        state["searches"].append((dict(request.headers), dict(request.query)))
+        return web.json_response({"results": state["search_hits"]}, status=state["search_status"])
+
     app = web.Application()
+    app.router.add_get("/api/v1/search", search)
     app.router.add_post("/api/v1/scan", submit)
     app.router.add_get("/api/v1/result/{uuid}/", result)
     runner = web.AppRunner(app)
@@ -86,11 +92,12 @@ async def fake_api():
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
     port = site._server.sockets[0].getsockname()[1]
-    original = urlscan.SUBMIT_ENDPOINT, urlscan.RESULT_ENDPOINT
+    original = urlscan.SUBMIT_ENDPOINT, urlscan.RESULT_ENDPOINT, urlscan.SEARCH_ENDPOINT
+    urlscan.SEARCH_ENDPOINT = f"http://127.0.0.1:{port}/api/v1/search"
     urlscan.SUBMIT_ENDPOINT = f"http://127.0.0.1:{port}/api/v1/scan"
     urlscan.RESULT_ENDPOINT = f"http://127.0.0.1:{port}/api/v1/result/{{uuid}}/"
     yield state
-    urlscan.SUBMIT_ENDPOINT, urlscan.RESULT_ENDPOINT = original
+    urlscan.SUBMIT_ENDPOINT, urlscan.RESULT_ENDPOINT, urlscan.SEARCH_ENDPOINT = original
     await runner.cleanup()
 
 
@@ -191,14 +198,16 @@ async def test_daily_budget(fake_api, make_scanner):
 
 
 async def test_connection_error(make_scanner):
-    urlscan_endpoint = urlscan.SUBMIT_ENDPOINT
-    urlscan.SUBMIT_ENDPOINT = "http://127.0.0.1:9/api/v1/scan"  # nothing listens on port 9
+    original = urlscan.SUBMIT_ENDPOINT, urlscan.SEARCH_ENDPOINT
+    # Nothing listens on port 9: the search fails quietly, then the submit fails loudly.
+    urlscan.SUBMIT_ENDPOINT = "http://127.0.0.1:9/api/v1/scan"
+    urlscan.SEARCH_ENDPOINT = "http://127.0.0.1:9/api/v1/search"
     try:
         scanner, _ = make_scanner()
         with pytest.raises(ScanError, match="Couldn't reach urlscan.io"):
             await scanner.scan("https://a.example/")
     finally:
-        urlscan.SUBMIT_ENDPOINT = urlscan_endpoint
+        urlscan.SUBMIT_ENDPOINT, urlscan.SEARCH_ENDPOINT = original
 
 
 def test_daily_counter_rolls_over():
@@ -235,3 +244,45 @@ def test_five_links_fit_in_one_message():
     ]
     assert all(len(f.value) <= 1024 for e in embeds for f in e.fields)
     assert sum(len(e) for e in embeds) <= 6000
+
+
+async def test_reuses_a_recent_scan_without_submitting(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": UUID, "url": "https://example.com/"}}]
+    fake_api["results"] = [(200, CLEAN)]
+    scanner, t = make_scanner(budget=DailyCounter(10))
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.SAFE and "Reused a scan of this link from the last 24 hours." in r.details
+    assert fake_api["submits"] == [] and t.sleeps == [] and scanner.budget.count == 0
+    headers, query = fake_api["searches"][0]
+    assert headers["API-Key"] == "secret-key"
+    assert query == {"q": 'task.url.keyword:"https://example.com/" AND date:>now-24h', "size": "1"}
+
+
+async def test_search_escapes_quotes(fake_api, make_scanner):
+    fake_api["results"] = [(200, CLEAN)]
+    scanner, _ = make_scanner()
+    await scanner.scan('https://a.example/?q="x"')
+    assert 'task.url.keyword:"https://a.example/?q=\\"x\\""' in fake_api["searches"][0][1]["q"]
+
+
+@pytest.mark.parametrize("status, hits, result", [
+    (500, [], None),                                   # search broken
+    (429, [], None),                                   # search quota used up
+    (200, [{"task": {}}], None),                       # hit without an id
+    (200, [{"task": {"uuid": UUID}}], (404, {})),      # hit whose result is gone
+])
+async def test_search_problems_fall_back_to_a_fresh_scan(fake_api, make_scanner, status, hits, result):
+    fake_api["search_status"], fake_api["search_hits"] = status, hits
+    fake_api["results"] = ([result] if result else []) + [(200, CLEAN)]
+    scanner, _ = make_scanner()
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.SAFE and "Reused" not in r.details
+    assert len(fake_api["submits"]) == 1
+
+
+async def test_reuse_can_be_turned_off(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": UUID}}]
+    fake_api["results"] = [(200, CLEAN)]
+    scanner, _ = make_scanner(reuse_hours=0)
+    await scanner.scan("https://example.com/")
+    assert fake_api["searches"] == [] and len(fake_api["submits"]) == 1
