@@ -263,16 +263,62 @@ def test_five_links_fit_in_one_message():
     assert sum(len(e) for e in embeds) <= 6000
 
 
-async def test_reuses_a_recent_scan_without_submitting(fake_api, make_scanner):
-    fake_api["search_hits"] = [{"task": {"uuid": UUID, "url": "https://example.com/"}}]
+async def test_reuses_our_own_recent_scan_without_submitting(fake_api, make_scanner):
+    fake_api["search_hits"] = [
+        {"task": {"uuid": "someone-else", "tags": []}},
+        {"task": {"uuid": UUID, "tags": ["urlchecker-bot"]}},
+    ]
     fake_api["results"] = [(200, CLEAN)]
     scanner, t = make_scanner(budget=DailyCounter(10))
     r = await scanner.scan("https://example.com/")
     assert r.verdict is Verdict.SAFE and "Reused a scan of this link from the last 24 hours." in r.details
+    assert r.report_url.endswith(f"{UUID}/")
     assert fake_api["submits"] == [] and t.sleeps == [] and scanner.budget.count == 0
     headers, query = fake_api["searches"][0]
     assert headers["API-Key"] == "secret-key"
-    assert query == {"q": 'task.url.keyword:"https://example.com/" AND date:>now-24h', "size": "1"}
+    assert query == {"q": 'task.url.keyword:"https://example.com/" AND date:>now-24h', "size": "10"}
+
+
+async def test_someone_elses_clean_scan_is_not_trusted(fake_api, make_scanner):
+    # An attacker can scan their link while it still looks harmless, then swap in a phishing page.
+    fake_api["search_hits"] = [{"task": {"uuid": UUID, "tags": []}}]
+    fake_api["results"] = [(200, CLEAN), (200, PHISH)]
+    scanner, _ = make_scanner()
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.MALICIOUS and "Reused" not in r.details
+    assert len(fake_api["submits"]) == 1
+
+
+async def test_someone_elses_flagged_scan_is_reused(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": UUID}}]
+    fake_api["results"] = [(200, PHISH)]
+    scanner, _ = make_scanner(reuse_hours=1)
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.MALICIOUS and "from the last 1 hour." in r.details
+    assert fake_api["submits"] == []
+
+
+async def test_daily_budget_holds_under_concurrency(fake_api, make_scanner):
+    import asyncio
+    fake_api["results"] = [(200, CLEAN), (200, CLEAN)]
+    scanner, _ = make_scanner(budget=DailyCounter(1), reuse_hours=0)
+    outcomes = await asyncio.gather(scanner.scan("https://a.example/"), scanner.scan("https://b.example/"),
+                                    return_exceptions=True)
+    assert len(fake_api["submits"]) == 1 and scanner.budget.count == 1
+    assert sum(isinstance(o, ScanError) for o in outcomes) == 1
+
+
+async def test_garbled_reply_is_a_friendly_error(fake_api, make_scanner):
+    fake_api["submit_body"] = ["not", "a", "dict"]
+    scanner, _ = make_scanner(budget=DailyCounter(5))
+    with pytest.raises(ScanError, match="unexpected reply"):
+        await scanner.scan("https://a.example/")
+    assert scanner.budget.count == 0
+
+
+def test_safe_result_lists_no_threats():
+    data = {"verdicts": {"overall": {"malicious": False, "categories": []}, "urlscan": {"categories": ["phishing"]}}}
+    assert parse_result("https://a.example/", UUID, data).threats == []
 
 
 async def test_search_escapes_quotes(fake_api, make_scanner):

@@ -43,7 +43,8 @@ def main() -> None:
         logging.info("urlscan.io disabled: URLSCAN_API_KEY is not set")
 
     limiter = RateLimiter(settings.user_cooldown_seconds, settings.daily_scan_limit)
-    bot.add_cog(ScanCog(bot, scanners, limiter))
+    # Give the live scan its polling time plus a minute for the search, submit and HTTP calls.
+    bot.add_cog(ScanCog(bot, scanners, limiter, slow_timeout=settings.urlscan_timeout_seconds + 60))
 
     @bot.event
     async def on_ready():

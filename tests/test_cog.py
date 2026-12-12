@@ -236,3 +236,26 @@ async def test_several_links_edit_once_and_only_clean_ones_are_scanned():
     await cog.scan_message.callback(cog, ctx, SimpleNamespace(content="https://bad.example https://ok.example https://ok2.example"))
     assert slow.calls == ["https://ok.example/", "https://ok2.example/"]
     assert len(ctx.edits) == 1 and len(ctx.edits[0]["embeds"]) == 3
+
+
+async def test_one_slow_link_does_not_hide_the_others():
+    class SometimesHangs(Live):
+        async def scan(self, url):
+            self.calls.append(url)
+            if "slow" in url:
+                await asyncio.sleep(10)
+            return ScanResult(self.name, url, Verdict.SAFE, details="live")
+
+    cog = live_cog(Clean(), SometimesHangs(), slow_timeout=0.05)
+    ctx = EditableCtx()
+    await cog.scan_message.callback(cog, ctx, SimpleNamespace(content="https://ok.example https://slow.example"))
+    ok, slow = ctx.edits[0]["embeds"]
+    assert field(ok, "urlscan.io").endswith("live") and "live page scan" in ok.footer.text
+    assert "took too long" in field(slow, "Problem") and "live page scan" not in slow.footer.text
+
+
+async def test_footer_only_claims_a_live_scan_when_one_ran():
+    cog = live_cog(Clean(verdict=Verdict.MALICIOUS), Live())
+    ctx = EditableCtx()
+    await call(cog, ctx, "evil.example")
+    assert "live page scan" not in ctx.responses[-1][1]["embeds"][0].footer.text

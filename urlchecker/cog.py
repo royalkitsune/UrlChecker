@@ -21,9 +21,10 @@ log = logging.getLogger(__name__)
 # message at 10 embeds and 6,000 characters in total.
 MAX_LINKS_PER_MESSAGE = 5
 
-# How long the bot waits for slow scanners (urlscan.io) before giving up on the edit.
-# The scanner has its own 90-second limit; this is a safety net on top of it.
-SLOW_TIMEOUT = 120.0
+# How long the bot waits for each link's slow scanners (urlscan.io) before giving up.
+# The scanner has its own polling limit (90 s by default); bot.py sets this a minute above
+# it, so the scanner's own "taking a while" answer, with its report link, normally wins.
+SLOW_TIMEOUT = 150.0
 
 SCANNING = "⏳ Scanning the live page... (usually under a minute)"
 
@@ -119,12 +120,8 @@ class ScanCog(commands.Cog):
             return
 
         # Step 3: run the slow scanners, then edit the same message once.
-        try:
-            slow_outcomes = await asyncio.wait_for(
-                asyncio.gather(*(run_scanners(self.slow, u) for u in pending)), self.slow_timeout
-            )
-        except TimeoutError:
-            slow_outcomes = [([], [f"{s.name}: the live scan took too long." for s in self.slow])] * len(pending)
+        # Each link gets its own time limit, so one slow site doesn't hide the others' results.
+        slow_outcomes = await asyncio.gather(*(self._run_slow(u) for u in pending))
         for url, (results, errors) in zip(pending, slow_outcomes):
             report = reports[url]
             report.notes = [n for n in report.notes if n[1] != SCANNING]
@@ -135,9 +132,17 @@ class ScanCog(commands.Cog):
         except discord.HTTPException:
             log.exception("Couldn't update the scan result with the live scan")
 
+    async def _run_slow(self, url: str) -> tuple[list[ScanResult], list[str]]:
+        try:
+            return await asyncio.wait_for(run_scanners(self.slow, url), self.slow_timeout)
+        except TimeoutError:
+            return [], [f"{s.name}: the live scan took too long." for s in self.slow]
+
     def _embeds(self, reports: dict[str, "Report"], private: bool) -> list[discord.Embed]:
+        slow_names = {s.name for s in self.slow}
         return [
-            build_embed(u, r.results, r.errors, r.notes, live_scan=bool(self.slow))
+            # The footer only mentions a live scan for links that actually got one.
+            build_embed(u, r.results, r.errors, r.notes, live_scan=any(x.scanner in slow_names for x in r.results))
             for u, r in reports.items()
         ]
 

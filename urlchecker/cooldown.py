@@ -65,6 +65,10 @@ class DailyCounter:
         self._roll_day()
         self.count += 1
 
+    def release(self) -> None:
+        """Give back a use that turned out not to count."""
+        self.count = max(0, self.count - 1)
+
     def _roll_day(self) -> None:
         day = self._today()
         if day != self._day:
