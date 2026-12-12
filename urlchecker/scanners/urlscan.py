@@ -30,7 +30,6 @@ SUBMIT_ENDPOINT = "https://urlscan.io/api/v1/scan"
 RESULT_ENDPOINT = "https://urlscan.io/api/v1/result/{uuid}/"
 SEARCH_ENDPOINT = "https://urlscan.io/api/v1/search"
 REPORT_URL = "https://urlscan.io/result/{uuid}/"
-SCREENSHOT_URL = "https://urlscan.io/screenshots/{uuid}.png"
 USER_AGENT = "UrlCheckerBot/1.1 (+https://github.com/royalkitsune/UrlChecker)"
 TAG = "urlchecker-bot"
 VISIBILITIES = ("private", "unlisted", "public")
@@ -100,7 +99,6 @@ def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
         threats=[_clean(c, 40)[:1].upper() + _clean(c, 40)[1:] for c in categories[:5]],
         details="\n".join(lines),
         report_url=REPORT_URL.format(uuid=uuid),
-        screenshot_url=SCREENSHOT_URL.format(uuid=uuid),
     )
 
 

@@ -49,15 +49,10 @@ def build_embed(
     results: list[ScanResult],
     errors: list[str],
     notes: list[tuple[str, str]] = (),
-    private: bool = False,
     live_scan: bool = False,
 ) -> discord.Embed:
-    """One embed for one link.
-
-    ``notes`` are extra (name, text) fields that don't change the verdict, such as
-    "scanning..." or "skipped". A screenshot of a page that a scanner flagged is
-    only shown in private replies, so a dangerous page isn't posted in the channel.
-    """
+    """One embed for one link. ``notes`` are extra (name, text) fields that don't
+    change the verdict, such as "scanning..." or "skipped"."""
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
     embed = discord.Embed(
         title=f"{ICONS[verdict]} {HEADLINES[verdict]}",
@@ -67,15 +62,8 @@ def build_embed(
     for result in results:
         lines = [f"{ICONS[result.verdict]} {result.details}"]
         lines += [f"• {t}" for t in result.threats]
-        links = []
         if result.report_url:
-            links.append(f"[More details]({result.report_url})")
-        if result.screenshot_url:
-            links.append(f"[Screenshot]({result.screenshot_url})")
-            if embed.image is None and (result.verdict is not Verdict.MALICIOUS or private):
-                embed.set_image(url=result.screenshot_url)
-        if links:
-            lines.append(" · ".join(links))
+            lines.append(f"[More details]({result.report_url})")
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
     for name, text in notes:
         embed.add_field(name=name, value=text[:1024], inline=False)

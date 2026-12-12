@@ -148,7 +148,7 @@ class Live(Scanner):
             raise RuntimeError("boom")
         if self.hang:
             await asyncio.sleep(10)
-        return ScanResult(self.name, url, self.verdict, details="live", screenshot_url="https://urlscan.io/s.png")
+        return ScanResult(self.name, url, self.verdict, details="live")
 
 
 class EditableCtx(FakeCtx):

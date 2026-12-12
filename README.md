@@ -17,7 +17,7 @@ You can also right-click (or long-press on mobile) any message and pick **Apps >
 
 **What it checks today:** [Google Safe Browsing](https://developers.google.com/safe-browsing), Google's lists
 of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
-phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a screenshot, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. If urlscan.io already scanned the exact same link in the last 24 hours, the bot reuses that scan, which is instant and uses no scan quota.
+phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a link to the full report, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. If urlscan.io already scanned the exact same link in the last 24 hours, the bot reuses that scan, which is instant and uses no scan quota.
 
 ## Setup
 

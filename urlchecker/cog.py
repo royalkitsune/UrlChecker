@@ -137,7 +137,7 @@ class ScanCog(commands.Cog):
 
     def _embeds(self, reports: dict[str, "Report"], private: bool) -> list[discord.Embed]:
         return [
-            build_embed(u, r.results, r.errors, r.notes, private=private, live_scan=bool(self.slow))
+            build_embed(u, r.results, r.errors, r.notes, live_scan=bool(self.slow))
             for u, r in reports.items()
         ]
 

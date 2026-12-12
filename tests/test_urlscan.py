@@ -28,7 +28,6 @@ def test_parse_clean():
     assert "nothing suspicious" in r.details and "Ended up" not in r.details
     assert "Hosted in US, HTTP 200." in r.details
     assert r.report_url == f"https://urlscan.io/result/{UUID}/"
-    assert r.screenshot_url == f"https://urlscan.io/screenshots/{UUID}.png"
 
 
 def test_parse_phishing_with_brand_and_redirect():
@@ -221,14 +220,11 @@ def test_daily_counter_rolls_over():
     assert DailyCounter(0).available()  # 0 means no cap
 
 
-def test_embed_hides_flagged_screenshot_in_public_replies():
-    flagged = parse_result("https://a.example/", UUID, PHISH)
+def test_embed_shows_live_scan_field_without_screenshot():
     clean = parse_result("https://a.example/", UUID, CLEAN)
-    assert build_embed("https://a.example/", [flagged], []).image is None
-    assert build_embed("https://a.example/", [flagged], [], private=True).image.url.endswith(".png")
     embed = build_embed("https://a.example/", [clean], [], live_scan=True)
-    assert embed.image.url.endswith(".png") and "live page scan" in embed.footer.text
-    assert "[Screenshot](" in embed.fields[0].value
+    assert embed.image is None and "live page scan" in embed.footer.text
+    assert f"[More details](https://urlscan.io/result/{UUID}/)" in embed.fields[0].value
 
 
 def test_five_links_fit_in_one_message():

@@ -26,7 +26,6 @@ class ScanResult:
     threats: list[str] = field(default_factory=list)
     details: str = ""
     report_url: str | None = None
-    screenshot_url: str | None = None
     # How long this result may be reused; None means the cache's default.
     cache_seconds: float | None = None
 
