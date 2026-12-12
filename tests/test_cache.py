@@ -86,3 +86,21 @@ def test_report_url():
     )
     assert report_url("http://a.example/" + "x" * 2000) is None
     assert parse_response("http://ok/", {}).report_url.startswith("https://transparencyreport")
+
+
+async def test_same_link_at_once_shares_one_scan():
+    import asyncio
+
+    class Slow(Counting):
+        slow = True
+
+        async def scan(self, url):
+            self.calls += 1
+            await asyncio.sleep(0.01)
+            return ScanResult(self.name, url, Verdict.SAFE)
+
+    inner = Slow()
+    _, cache = make(inner)
+    a, b = await asyncio.gather(cache.scan("http://a/"), cache.scan("http://a/"))
+    assert a is b and inner.calls == 1 and cache.slow is True
+    assert cache._inflight == {}

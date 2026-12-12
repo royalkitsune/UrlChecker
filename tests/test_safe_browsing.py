@@ -1,5 +1,6 @@
 import pytest
 from aiohttp import web
+from conftest import serve
 
 from urlchecker.cog import run_scanners
 from urlchecker.embeds import build_embed
@@ -40,16 +41,11 @@ async def fake_api():
 
     app = web.Application()
     app.router.add_post("/v4/threatMatches:find", handler)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
     original = safe_browsing.ENDPOINT
-    safe_browsing.ENDPOINT = f"http://127.0.0.1:{port}/v4/threatMatches:find"
-    yield state
+    async with serve(app) as base:
+        safe_browsing.ENDPOINT = f"{base}/v4/threatMatches:find"
+        yield state
     safe_browsing.ENDPOINT = original
-    await runner.cleanup()
 
 
 async def test_scan_sends_key_in_header(fake_api):

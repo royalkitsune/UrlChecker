@@ -28,7 +28,9 @@ def overall_verdict(results: list[ScanResult]) -> Verdict:
     verdicts = {r.verdict for r in results}
     if Verdict.MALICIOUS in verdicts:
         return Verdict.MALICIOUS
-    if verdicts == {Verdict.SAFE}:
+    # A scanner that couldn't decide (urlscan refused the link or was slow) doesn't undo
+    # another scanner's clean answer; its own field still says what happened.
+    if Verdict.SAFE in verdicts:
         return Verdict.SAFE
     return Verdict.UNKNOWN
 
@@ -40,22 +42,90 @@ HEADLINES = {
 }
 
 
-def build_embed(url: str, results: list[ScanResult], errors: list[str]) -> discord.Embed:
+FOOTER = "Checks known-bad lists only. A clean result doesn't guarantee a site is safe."
+LIVE_FOOTER = "Checks known-bad lists and a live page scan. A clean result doesn't guarantee a site is safe."
+
+
+def build_embed(
+    url: str,
+    results: list[ScanResult],
+    errors: list[str],
+    notes: list[tuple[str, str]] = (),
+    live_scan: bool = False,
+    incomplete: bool = False,
+) -> discord.Embed:
+    """One embed for one link. ``notes`` are extra (name, text) fields that don't
+    change the verdict, such as "scanning..." or "skipped". ``incomplete`` means a main
+    scanner failed, so a clean result can't be called safe."""
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
+    if incomplete and verdict is Verdict.SAFE:
+        verdict = Verdict.UNKNOWN
     embed = discord.Embed(
         title=f"{ICONS[verdict]} {HEADLINES[verdict]}",
         description=f"`{defang(url)}`",
         colour=COLORS[verdict],
     )
     for result in results:
-        lines = [f"{ICONS[result.verdict]} {result.details}"]
+        verdict_line, _, more = result.details.partition("\n")
+        lines = [f"{ICONS[result.verdict]} {verdict_line}"]
         lines += [f"• {t}" for t in result.threats]
+        if more:
+            lines.append(more)
         if result.report_url:
             lines.append(f"[More details]({result.report_url})")
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
+    for name, text in notes:
+        embed.add_field(name=name, value=text[:1024], inline=False)
     for error in errors:
         embed.add_field(name="Problem", value=error[:1024], inline=False)
-    embed.set_footer(
-        text="Checks known-bad lists only. A clean result doesn't guarantee a site is safe."
-    )
+    embed.set_footer(text=LIVE_FOOTER if live_scan else FOOTER)
     return embed
+
+
+MESSAGE_LIMIT = 6000  # Discord's limit on the total text of all embeds in one message
+
+
+def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
+    """Shorten fields until all embeds fit in one Discord message.
+
+    Each long field keeps its first line (the verdict) and last line (the report link); the
+    lines in between go first. Only several long links with full urlscan.io details need it.
+    """
+    for keep in (1, 0):
+        if sum(len(e) for e in embeds) <= MESSAGE_LIMIT:
+            break
+        for embed in embeds:
+            for i, f in enumerate(embed.fields):
+                lines = f.value.split("\n")
+                if len(lines) > 2 + keep:
+                    value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])
+                    embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
+    # Descriptions hold the defanged URL; shorten them before cutting field text.
+    if sum(len(e) for e in embeds) > MESSAGE_LIMIT:
+        for embed in embeds:
+            if embed.description and len(embed.description) > 300:
+                embed.description = embed.description[:299] + "…"
+    # Still too long (several very long URLs): cut the longest fields' text until it fits.
+    over = sum(len(e) for e in embeds) - MESSAGE_LIMIT
+    fields = sorted(
+        ((e, i) for e in embeds for i in range(len(e.fields))),
+        key=lambda ei: len(ei[0].fields[ei[1]].value),
+        reverse=True,
+    )
+    for embed, i in fields:
+        if over <= 0:
+            break
+        f = embed.fields[i]
+        # Never cut through a trailing report link: cut the text before it instead.
+        head, sep, last = f.value.rpartition("\n")
+        if sep and last.startswith("[More details]("):
+            body, tail = head, sep + last
+        else:
+            body, tail = f.value, ""
+        cut = min(over + 1, len(body) - 1)
+        if cut <= 0:
+            continue
+        value = body[: len(body) - cut] + "…" + tail
+        embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
+        over -= cut - 1
+    return embeds

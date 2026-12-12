@@ -17,8 +17,7 @@ You can also right-click (or long-press on mobile) any message and pick **Apps >
 
 **What it checks today:** [Google Safe Browsing](https://developers.google.com/safe-browsing), Google's lists
 of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
-phishing page that Google hasn't seen yet will come back clean. A live page scan (urlscan.io) is planned as a
-second backend.
+phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a link to the full report, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. The bot checks the few most recent urlscan.io scans of the exact same link from the last 24 hours (configurable) and, if one flagged it, reuses that result, which is instant and uses no scan quota. A clean result is never reused, because a page can be swapped for a phishing page after it was scanned.
 
 ## Setup
 
@@ -65,6 +64,16 @@ Your daily quota is shown under **APIs & Services > Safe Browsing API > Quotas**
 **Terms:** the free Safe Browsing API is for non-commercial use only. A bot for your friends is fine; don't
 charge for it. See [Permitted use](https://developers.google.com/safe-browsing/reference/Appropriate.Usage).
 
+### 3. Optional: get a free urlscan.io key
+
+1. Create a free account at [urlscan.io](https://urlscan.io/user/signup/) and sign in.
+2. Open **Settings & API**, create an API key, and put it in `.env` as `URLSCAN_API_KEY`.
+3. Check your quotas on the account page. Free accounts get 50 private and 1,000 unlisted scans a day. Set `URLSCAN_DAILY_LIMIT` below the quota for the visibility you pick, so you still have some scans left for the website.
+
+**Visibility:** the bot sends every scan as `unlisted` by default: it stays out of urlscan's public search, but vetted urlscan Pro subscribers can find it. `private` scans can only be seen by someone who has the scan's link, but free accounts only get 50 a day. `public` scans are visible to everyone, so avoid it for links your friends share. Please don't scan links that contain personal information.
+
+**Terms:** urlscan.io's [terms](https://urlscan.io/terms/) allow personal, non-commercial use within the quotas.
+
 ### Settings
 
 | Variable | Required | Default | What it does |
@@ -73,6 +82,12 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 | `SAFE_BROWSING_API_KEY` | yes | | Google API key |
 | `SCAN_COOLDOWN_SECONDS` | no | `30` | How long each person waits between scans |
 | `DAILY_SCAN_LIMIT` | no | `2000` | Total scans per day across everyone (`0` = no cap) |
+| `URLSCAN_API_KEY` | no | | urlscan.io key; leave empty to skip live scans |
+| `URLSCAN_VISIBILITY` | no | `unlisted` | `unlisted`, `private` or `public` |
+| `URLSCAN_DAILY_LIMIT` | no | `500` | urlscan.io scans per day across everyone (`0` = no cap) |
+| `URLSCAN_CACHE_SECONDS` | no | `3600` | How long the bot remembers a flagged urlscan.io result (clean results are never kept) |
+| `URLSCAN_TIMEOUT_SECONDS` | no (15 to 600) | `90` | How long to wait for a live scan before giving up |
+| `URLSCAN_REUSE_HOURS` | no | `24` | Reuse a urlscan.io scan of the same link that flagged it, from this many hours back (`0` = always scan fresh) |
 | `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |
 
 Cooldowns and the daily count live in memory, so they reset when the bot restarts. Results are reused for
@@ -90,7 +105,7 @@ Layout:
 
 - `bot.py`: entry point, wires settings, scanners and the cog together
 - `urlchecker/cog.py`: the `/scan` and **Scan links** commands
-- `urlchecker/scanners/`: one module per scanning backend, all implementing `Scanner` from `base.py`; `cache.py` wraps any backend with a short result cache
+- `urlchecker/scanners/`: one module per scanning backend (`safe_browsing.py`, `urlscan.py`), all implementing `Scanner` from `base.py`; `cache.py` wraps any backend with a result cache
 - `urlchecker/cooldown.py`, `url_utils.py`, `embeds.py`, `config.py`: helpers
 
 ### CI/CD
@@ -109,6 +124,4 @@ packages and restarts the `urlchecker` systemd service. It needs three repositor
 
 ### Adding another scanner
 
-Create `urlchecker/scanners/<name>.py` with a class that subclasses `Scanner` and returns a `ScanResult`
-(or raises `ScanError` with a friendly message), then add it to the `scanners` list in `bot.py`. All backends
-run at the same time, and one failing backend doesn't stop the others from reporting.
+Create `urlchecker/scanners/<name>.py` with a class that subclasses `Scanner` and returns a `ScanResult` (or raises `ScanError` with a friendly message), then add it to the `scanners` list in `bot.py`. Fast scanners run together, and one failing doesn't stop the others. Set `slow = True` on a scanner that takes more than a few seconds: slow scanners run after the fast ones, only for links no fast scanner flagged, and the bot edits its reply when they finish.

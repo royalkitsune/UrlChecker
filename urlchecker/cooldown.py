@@ -7,21 +7,55 @@ from datetime import datetime, timezone
 from typing import Callable
 
 
+def _utc_today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+class DailyCounter:
+    """Counts uses of one limited resource per UTC day (urlscan.io's quotas also reset at midnight UTC)."""
+
+    def __init__(self, limit: int, today: Callable[[], str] = _utc_today):
+        self.limit = limit
+        self._today = today
+        self._day = today()
+        self.count = 0
+
+    def available(self, wanted: int = 1) -> bool:
+        """True when ``wanted`` more uses fit today (a limit of 0 means no cap)."""
+        self._roll_day()
+        return self.limit <= 0 or self.count + wanted <= self.limit
+
+    def record(self, uses: int = 1) -> str:
+        """Count ``uses`` against today and return the day they were counted on."""
+        self._roll_day()
+        self.count += uses
+        return self._day
+
+    def release(self, day: str, uses: int = 1) -> None:
+        """Give back uses recorded on ``day`` that turned out not to count."""
+        self._roll_day()
+        if day == self._day:  # after midnight the old day's uses are already gone
+            self.count = max(0, self.count - uses)
+
+    def _roll_day(self) -> None:
+        day = self._today()
+        if day != self._day:
+            self._day = day
+            self.count = 0
+
+
 class RateLimiter:
     def __init__(
         self,
         cooldown_seconds: float,
         daily_limit: int,
         clock: Callable[[], float] = time.monotonic,
-        today: Callable[[], str] = lambda: datetime.now(timezone.utc).date().isoformat(),
+        today: Callable[[], str] = _utc_today,
     ) -> None:
         self.cooldown_seconds = cooldown_seconds
-        self.daily_limit = daily_limit
+        self.daily = DailyCounter(daily_limit, today)
         self._clock = clock
-        self._today = today
         self._last_use: dict[int, float] = {}
-        self._day = today()
-        self._count = 0
 
     def retry_after(self, user_id: int) -> float:
         """Seconds until ``user_id`` may scan again (0 when allowed now)."""
@@ -32,16 +66,8 @@ class RateLimiter:
 
     def daily_limit_reached(self, wanted: int = 1) -> bool:
         """True when ``wanted`` more scans would go over today's cap."""
-        self._roll_day()
-        return self.daily_limit > 0 and self._count + wanted > self.daily_limit
+        return not self.daily.available(wanted)
 
     def record(self, user_id: int, scans: int = 1) -> None:
-        self._roll_day()
         self._last_use[user_id] = self._clock()
-        self._count += scans
-
-    def _roll_day(self) -> None:
-        day = self._today()
-        if day != self._day:
-            self._day = day
-            self._count = 0
+        self.daily.record(scans)
