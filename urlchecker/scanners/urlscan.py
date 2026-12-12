@@ -57,40 +57,58 @@ def _clean(text: str, limit: int = 100) -> str:
     return discord.utils.escape_mentions(text)
 
 
+def _hosting_company(asnname: str) -> str:
+    """"GOOGLE-CLOUD-PLATFORM - Google LLC, US" -> "Google LLC"."""
+    name = asnname.split(" - ", 1)[-1]
+    name, _, country = name.rpartition(", ")
+    return name if name and len(country) == 2 else asnname
+
+
 def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
     verdicts = data.get("verdicts") or {}
+    overall = verdicts.get("overall") or {}
     mine = verdicts.get("urlscan") or {}
-    overall = verdicts.get("overall") or {}  # older result format
-    score = mine.get("score", overall.get("score")) or 0
-    categories = mine.get("categories") or overall.get("categories") or []
+    # verdicts.overall is urlscan's combined decision. verdicts.engines holds a machine-learning
+    # score that can flag harmless pages on its own (it gave 74/100 to a plain Replit app whose
+    # overall verdict was clean), so the bot doesn't use it.
+    categories = overall.get("categories") or mine.get("categories") or []
+    if "malicious" in overall:
+        flagged = bool(overall["malicious"])
+    else:
+        flagged = bool(mine.get("malicious") or categories or (mine.get("score") or 0) > FLAG_SCORE)
     brands = []
-    for brand in mine.get("brands") or overall.get("brands") or []:
-        name = brand.get("name") or brand.get("key") if isinstance(brand, dict) else brand
+    for brand in overall.get("brands") or mine.get("brands") or []:
+        name = (brand.get("name") or brand.get("key")) if isinstance(brand, dict) else brand
         if name and name not in brands:
             brands.append(str(name))
-    flagged = bool(overall.get("malicious") or mine.get("malicious") or categories or score > FLAG_SCORE)
 
     page = data.get("page") or {}
+    details = data.get("data") or {}
     lines = [
         "urlscan.io flagged this page as suspicious." if flagged
         else "A live scan of the page found nothing suspicious."
     ]
     if brands:
         lines.append(f"Looks like a {_clean(', '.join(brands[:3]))} page.")
+    if "password" in (details.get("inputTypes") or []):
+        lines.append("⚠️ The page asks for a password.")
+    hops = len(details.get("redirects") or [])
     final_host = (page.get("domain") or _host(page.get("url") or "")).lower()
     if final_host and final_host != _host(url):
         shown = final_host if len(final_host) <= 80 else final_host[:80] + "…"
-        lines.append(f"Ended up at `{shown.replace('.', '[.]').replace('`', '')}`")
+        via = f" after {hops} redirect{'s' if hops != 1 else ''}" if hops else ""
+        lines.append(f"Ended up at `{shown.replace('.', '[.]').replace('`', '')}`{via}.")
     if page.get("title"):
         lines.append(f"Title: {_clean(page['title'])}")
     where = []
+    if page.get("asnname"):
+        where.append(f"by {_clean(_hosting_company(str(page['asnname'])), 60)}")
     if page.get("country"):
-        where.append(f"hosted in {_clean(page['country'], 10)}")
-    if page.get("status"):
-        where.append(f"HTTP {_clean(page['status'], 10)}")
+        where.append(f"in {_clean(page['country'], 10)}")
     if where:
-        text = ", ".join(where)
-        lines.append(text[0].upper() + text[1:] + ".")
+        lines.append("Hosted " + " ".join(where) + ".")
+    if page.get("status") and str(page["status"]) != "200":
+        lines.append(f"The page answered with HTTP {_clean(page['status'], 10)}.")
 
     return ScanResult(
         scanner=UrlscanScanner.name,

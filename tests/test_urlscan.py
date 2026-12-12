@@ -9,32 +9,53 @@ from urlchecker.scanners.urlscan import UrlscanScanner, parse_result
 
 UUID = "68e26c59-2eae-437b-aeb1-cf750fafe7d7"
 
+# Shaped like a real urlscan.io result (December 2026), with made-up values.
 CLEAN = {
-    "verdicts": {"urlscan": {"score": 0, "categories": [], "brands": []}},
+    "verdicts": {
+        "overall": {"score": 0, "categories": [], "brands": [], "tags": [], "malicious": False, "hasVerdicts": True},
+        "urlscan": {"score": 0, "categories": [], "brands": [], "tags": [], "malicious": False, "hasVerdicts": False},
+        # The machine-learning engine flagged a harmless page in a real result; the bot ignores it.
+        "engines": {"score": 74, "malicious": True, "categories": [], "tags": ["urlscan-ml"], "hasVerdicts": True},
+    },
     "page": {"url": "https://example.com/", "domain": "example.com", "title": "Example Domain",
-             "country": "US", "status": 200},
+             "country": "US", "status": "200", "asnname": "GOOGLE-CLOUD-PLATFORM - Google LLC, US"},
+    "data": {"redirects": [], "inputTypes": []},
 }
 PHISH = {
-    "verdicts": {"urlscan": {"score": 100, "categories": ["phishing"],
-                             "brands": [{"key": "microsoft", "name": "Microsoft"}]}},
+    "verdicts": {
+        "overall": {"score": 100, "categories": ["phishing"], "brands": [{"key": "microsoft", "name": "Microsoft"}],
+                    "malicious": True, "hasVerdicts": True},
+        "urlscan": {"score": 100, "categories": ["phishing"], "brands": [{"key": "microsoft", "name": "Microsoft"}],
+                    "malicious": True},
+    },
     "page": {"url": "https://login.evil.example/", "domain": "login.evil.example",
-             "title": "Sign in to your account", "country": "NL", "status": 200},
+             "title": "Sign in to your account", "country": "NL", "status": "200",
+             "asnname": "EXAMPLE-HOSTING - Example Hosting B.V., NL"},
+    "data": {"redirects": [{"from": "a"}, {"from": "b"}], "inputTypes": ["email", "password"]},
 }
 
 
-def test_parse_clean():
+def test_parse_clean_ignores_the_ml_engine():
     r = parse_result("https://example.com/", UUID, CLEAN)
     assert r.verdict is Verdict.SAFE and r.threats == []
-    assert "nothing suspicious" in r.details and "Ended up" not in r.details
-    assert "Hosted in US, HTTP 200." in r.details
+    assert "nothing suspicious" in r.details and "Ended up" not in r.details and "password" not in r.details
+    assert "Hosted by Google LLC in US." in r.details and "HTTP" not in r.details
     assert r.report_url == f"https://urlscan.io/result/{UUID}/"
 
 
-def test_parse_phishing_with_brand_and_redirect():
+def test_parse_phishing_with_brand_password_and_redirects():
     r = parse_result("https://bit.ly/abc", UUID, PHISH)
     assert r.verdict is Verdict.MALICIOUS and r.threats == ["Phishing"]
     assert "Looks like a Microsoft page." in r.details
-    assert "Ended up at `login[.]evil[.]example`" in r.details
+    assert "The page asks for a password." in r.details
+    assert "Ended up at `login[.]evil[.]example` after 2 redirects." in r.details
+    assert "Hosted by Example Hosting B.V. in NL." in r.details
+
+
+def test_overall_verdict_wins():
+    data = {"verdicts": {"overall": {"malicious": False}, "urlscan": {"score": 50}}, "page": {"status": 404}}
+    r = parse_result("https://a.example/", UUID, data)
+    assert r.verdict is Verdict.SAFE and "HTTP 404" in r.details
 
 
 def test_parse_older_format_and_missing_fields():
