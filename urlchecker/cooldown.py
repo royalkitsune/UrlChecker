@@ -45,3 +45,28 @@ class RateLimiter:
         if day != self._day:
             self._day = day
             self._count = 0
+
+
+class DailyCounter:
+    """Counts uses of one limited resource per UTC day (urlscan.io's quotas reset at midnight UTC)."""
+
+    def __init__(self, limit: int, today: Callable[[], str] = lambda: datetime.now(timezone.utc).date().isoformat()):
+        self.limit = limit
+        self._today = today
+        self._day = today()
+        self.count = 0
+
+    def available(self) -> bool:
+        """True when one more use fits today (a limit of 0 means no cap)."""
+        self._roll_day()
+        return self.limit <= 0 or self.count < self.limit
+
+    def record(self) -> None:
+        self._roll_day()
+        self.count += 1
+
+    def _roll_day(self) -> None:
+        day = self._today()
+        if day != self._day:
+            self._day = day
+            self.count = 0

@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import discord
@@ -113,3 +114,125 @@ async def test_registers_both_commands_and_minimal_intents():
     assert names == {"scan": "SlashCommand", "Scan links": "MessageCommand"}
     intents = discord.Intents(guilds=True)
     assert intents.guilds and not intents.messages and not intents.message_content
+
+
+class Clean(Scanner):
+    name = "Google Safe Browsing"
+
+    def __init__(self, verdict=Verdict.SAFE, fail=False):
+        self.verdict = verdict
+        self.fail = fail
+        self.calls = []
+
+    async def scan(self, url):
+        self.calls.append(url)
+        if self.fail:
+            from urlchecker.scanners import ScanError
+            raise ScanError("down")
+        return ScanResult(self.name, url, self.verdict, details="checked")
+
+
+class Live(Scanner):
+    name = "urlscan.io"
+    slow = True
+
+    def __init__(self, verdict=Verdict.SAFE, crash=False, hang=False):
+        self.verdict = verdict
+        self.crash = crash
+        self.hang = hang
+        self.calls = []
+
+    async def scan(self, url):
+        self.calls.append(url)
+        if self.crash:
+            raise RuntimeError("boom")
+        if self.hang:
+            await asyncio.sleep(10)
+        return ScanResult(self.name, url, self.verdict, details="live", screenshot_url="https://urlscan.io/s.png")
+
+
+class EditableCtx(FakeCtx):
+    def __init__(self):
+        super().__init__()
+        self.edits = []
+
+    async def _send(self, **kw):
+        self.responses.append((None, kw))
+        return SimpleNamespace(edit=self._edit)
+
+    async def _edit(self, **kw):
+        self.edits.append(kw)
+
+
+def live_cog(fast, slow, slow_timeout=120):
+    return ScanCog(discord.Bot(), [fast, slow], RateLimiter(0, 100), slow_timeout=slow_timeout)
+
+
+def field(embed, name):
+    return next(f.value for f in embed.fields if f.name == name)
+
+
+async def test_clean_link_is_sent_then_edited_with_live_scan():
+    fast, slow = Clean(), Live(verdict=Verdict.MALICIOUS)
+    cog = live_cog(fast, slow)
+    ctx = EditableCtx()
+    await call(cog, ctx, "new-phish.example")
+    first = ctx.responses[-1][1]["embeds"][0]
+    assert "Scanning the live page" in field(first, "urlscan.io") and "No known threats" in first.title
+    assert ctx.responses[-1][1]["wait"] is True
+    assert len(ctx.edits) == 1
+    edited = ctx.edits[0]["embeds"][0]
+    assert "likely dangerous" in edited.title and "Scanning" not in str([f.value for f in edited.fields])
+    assert slow.calls == ["http://new-phish.example/"]
+
+
+async def test_flagged_link_skips_live_scan():
+    fast, slow = Clean(verdict=Verdict.MALICIOUS), Live()
+    cog = live_cog(fast, slow)
+    ctx = EditableCtx()
+    await call(cog, ctx, "evil.example")
+    embed = ctx.responses[-1][1]["embeds"][0]
+    assert "skipped: already flagged by Google Safe Browsing" in field(embed, "urlscan.io")
+    assert slow.calls == [] and ctx.edits == []
+
+
+async def test_safe_browsing_error_still_runs_live_scan():
+    fast, slow = Clean(fail=True), Live()
+    cog = live_cog(fast, slow)
+    ctx = EditableCtx()
+    await call(cog, ctx, "a.example")
+    assert slow.calls == ["http://a.example/"]
+    edited = ctx.edits[0]["embeds"][0]
+    assert "Google Safe Browsing: down" in str([f.value for f in edited.fields])
+    assert "No known threats" in edited.title
+
+
+async def test_live_scan_crash_keeps_safe_browsing():
+    cog = live_cog(Clean(), Live(crash=True))
+    ctx = EditableCtx()
+    await call(cog, ctx, "a.example")
+    edited = ctx.edits[0]["embeds"][0]
+    assert field(edited, "Google Safe Browsing").endswith("checked")
+    assert "urlscan.io: something went wrong." in field(edited, "Problem")
+
+
+async def test_live_scan_timeout_edits_with_problem():
+    cog = live_cog(Clean(), Live(hang=True), slow_timeout=0.05)
+    ctx = EditableCtx()
+    await call(cog, ctx, "a.example")
+    assert "took too long" in field(ctx.edits[0]["embeds"][0], "Problem")
+
+
+async def test_several_links_edit_once_and_only_clean_ones_are_scanned():
+    class Mixed(Clean):
+        async def scan(self, url):
+            self.calls.append(url)
+            verdict = Verdict.MALICIOUS if "bad" in url else Verdict.SAFE
+            return ScanResult(self.name, url, verdict, details="checked")
+
+    fast, slow = Mixed(), Live()
+    cog = live_cog(fast, slow)
+    ctx = EditableCtx()
+    await cog.scan_message.callback(cog, ctx, SimpleNamespace(content="https://bad.example https://ok.example https://ok2.example"))
+    assert slow.calls == ["https://ok.example/", "https://ok2.example/"]
+    assert len(ctx.edits) == 1 and len(ctx.edits[0]["embeds"]) == 3

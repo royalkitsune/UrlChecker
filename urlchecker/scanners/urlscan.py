@@ -1,0 +1,225 @@
+"""urlscan.io: loads the page in a real browser and reports what it finds.
+
+Unlike Safe Browsing, this is a live scan, so it can catch a brand-new phishing
+page. It is slow (a scan takes about 10 to 60 seconds) and the free account has
+small quotas, so the bot only sends links that Safe Browsing didn't flag.
+
+API docs: https://docs.urlscan.io/apis/urlscan-openapi/scanning
+Only successful (HTTP 200) requests count against urlscan's quotas, so polling
+a result that isn't ready yet (HTTP 404) is free.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from typing import Awaitable, Callable
+from urllib.parse import urlsplit
+
+import aiohttp
+import discord
+
+from ..cooldown import DailyCounter
+from .base import ScanError, ScanResult, Scanner, Verdict
+
+log = logging.getLogger(__name__)
+
+SUBMIT_ENDPOINT = "https://urlscan.io/api/v1/scan"
+RESULT_ENDPOINT = "https://urlscan.io/api/v1/result/{uuid}/"
+REPORT_URL = "https://urlscan.io/result/{uuid}/"
+SCREENSHOT_URL = "https://urlscan.io/screenshots/{uuid}.png"
+USER_AGENT = "UrlCheckerBot/1.1 (+https://github.com/royalkitsune/UrlChecker)"
+TAG = "urlchecker-bot"
+VISIBILITIES = ("private", "unlisted", "public")
+
+# urlscan scores a page from -100 (legitimate) to 100 (malicious). Anything above
+# this, or any category such as "phishing", counts as flagged.
+FLAG_SCORE = 0
+
+LIMIT_REACHED = "Live scan limit reached for today. Try again tomorrow."
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower()
+
+
+def _clean(text: str, limit: int = 100) -> str:
+    """Make text from a scanned page safe to show: no markdown links, no mentions, short."""
+    text = " ".join(str(text).split())
+    if len(text) > limit:
+        text = text[:limit] + "…"
+    text = re.sub(r"(?i)http", "hxxp", text)  # page text can't become a clickable link
+    text = discord.utils.escape_markdown(text).replace("]", "\\]")
+    return discord.utils.escape_mentions(text)
+
+
+def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
+    verdicts = data.get("verdicts") or {}
+    mine = verdicts.get("urlscan") or {}
+    overall = verdicts.get("overall") or {}  # older result format
+    score = mine.get("score", overall.get("score")) or 0
+    categories = mine.get("categories") or overall.get("categories") or []
+    brands = []
+    for brand in mine.get("brands") or overall.get("brands") or []:
+        name = brand.get("name") or brand.get("key") if isinstance(brand, dict) else brand
+        if name and name not in brands:
+            brands.append(str(name))
+    flagged = bool(overall.get("malicious") or mine.get("malicious") or categories or score > FLAG_SCORE)
+
+    page = data.get("page") or {}
+    lines = [
+        "urlscan.io flagged this page as suspicious." if flagged
+        else "A live scan of the page found nothing suspicious."
+    ]
+    if brands:
+        lines.append(f"Looks like a {_clean(', '.join(brands[:3]))} page.")
+    final_host = (page.get("domain") or _host(page.get("url") or "")).lower()
+    if final_host and final_host != _host(url):
+        shown = final_host if len(final_host) <= 80 else final_host[:80] + "…"
+        lines.append(f"Ended up at `{shown.replace('.', '[.]').replace('`', '')}`")
+    if page.get("title"):
+        lines.append(f"Title: {_clean(page['title'])}")
+    where = []
+    if page.get("country"):
+        where.append(f"hosted in {_clean(page['country'], 10)}")
+    if page.get("status"):
+        where.append(f"HTTP {_clean(page['status'], 10)}")
+    if where:
+        text = ", ".join(where)
+        lines.append(text[0].upper() + text[1:] + ".")
+
+    return ScanResult(
+        scanner=UrlscanScanner.name,
+        url=url,
+        verdict=Verdict.MALICIOUS if flagged else Verdict.SAFE,
+        threats=[_clean(c, 40)[:1].upper() + _clean(c, 40)[1:] for c in categories[:5]],
+        details="\n".join(lines),
+        report_url=REPORT_URL.format(uuid=uuid),
+        screenshot_url=SCREENSHOT_URL.format(uuid=uuid),
+    )
+
+
+class UrlscanScanner(Scanner):
+    name = "urlscan.io"
+    slow = True
+
+    def __init__(
+        self,
+        api_key: str,
+        visibility: str = "private",
+        budget: DailyCounter | None = None,
+        first_wait: float = 10.0,
+        poll_interval: float = 5.0,
+        timeout: float = 90.0,
+        max_concurrent: int = 2,
+        session: aiohttp.ClientSession | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if visibility not in VISIBILITIES:
+            raise ValueError(f"visibility must be one of {', '.join(VISIBILITIES)}")
+        self._headers = {"API-Key": api_key, "User-Agent": USER_AGENT}
+        self.visibility = visibility
+        self.budget = budget
+        self.first_wait = first_wait
+        self.poll_interval = poll_interval
+        self.timeout = timeout
+        self._session = session
+        self._owns_session = session is None
+        self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._sleep = sleep
+        self._clock = clock
+        self._paused_until = 0.0  # set after a 429, from urlscan's X-Rate-Limit-Reset-After
+        self._http_timeout = aiohttp.ClientTimeout(total=15)
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(timeout=self._http_timeout, trust_env=True)
+            self._owns_session = True
+        return self._session
+
+    async def scan(self, url: str) -> ScanResult:
+        try:
+            submitted = await self._submit(url)
+            if isinstance(submitted, ScanResult):
+                return submitted
+            return await self._poll(url, submitted)
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise ScanError("Couldn't reach urlscan.io right now. Try again in a moment.") from exc
+
+    async def _submit(self, url: str) -> str | ScanResult:
+        """Start a scan. Returns its id, or a final result when urlscan refuses the link."""
+        async with self._semaphore:
+            if self._clock() < self._paused_until:
+                raise ScanError("Live scan limit reached. Try again later.")
+            if self.budget is not None and not self.budget.available():
+                raise ScanError(LIMIT_REACHED)
+            session = await self._get_session()
+            body = {"url": url, "visibility": self.visibility, "tags": [TAG]}
+            async with session.post(SUBMIT_ENDPOINT, headers=self._headers, json=body) as resp:
+                if resp.status == 200:
+                    if self.budget is not None:
+                        self.budget.record()
+                    data = await resp.json()
+                    uuid = data.get("uuid")
+                    if not uuid:
+                        raise ScanError("urlscan.io sent an unexpected reply. Try again later.")
+                    return uuid
+                if resp.status == 400:
+                    message = await self._message(resp)
+                    if "dns" in message.lower() or "resolve" in message.lower():
+                        details = "The live scan couldn't reach this site (the domain doesn't resolve)."
+                    else:
+                        details = "urlscan.io won't scan this link."
+                    return ScanResult(self.name, url, Verdict.UNKNOWN, details=details, cache_seconds=300)
+                if resp.status in (401, 403):
+                    log.warning("urlscan.io rejected the API key (HTTP %s). Check URLSCAN_API_KEY.", resp.status)
+                    raise ScanError("The live scanner isn't set up right.")
+                if resp.status == 429:
+                    self._pause(resp)
+                    raise ScanError("Live scan limit reached. Try again later.")
+                raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
+
+    async def _poll(self, url: str, uuid: str) -> ScanResult:
+        session = await self._get_session()
+        deadline = self._clock() + self.timeout
+        await self._sleep(self.first_wait)
+        while True:
+            async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
+                if resp.status == 200:
+                    return parse_result(url, uuid, await resp.json())
+                if resp.status == 410:
+                    raise ScanError("The scan was removed.")
+                if resp.status not in (404, 429):
+                    raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
+            if self._clock() + self.poll_interval > deadline:
+                return ScanResult(
+                    self.name,
+                    url,
+                    Verdict.UNKNOWN,
+                    details="The live scan is taking a while. Check the full report in a minute.",
+                    report_url=REPORT_URL.format(uuid=uuid),
+                    cache_seconds=0,
+                )
+            await self._sleep(self.poll_interval)
+
+    def _pause(self, resp: aiohttp.ClientResponse) -> None:
+        try:
+            wait = float(resp.headers.get("X-Rate-Limit-Reset-After", "60"))
+        except ValueError:
+            wait = 60.0
+        self._paused_until = self._clock() + max(wait, 1.0)
+
+    @staticmethod
+    async def _message(resp: aiohttp.ClientResponse) -> str:
+        try:
+            data = await resp.json(content_type=None)
+            return str(data.get("message") or data.get("description") or "")
+        except (ValueError, aiohttp.ClientError):
+            return ""
+
+    async def close(self) -> None:
+        if self._owns_session and self._session is not None and not self._session.closed:
+            await self._session.close()

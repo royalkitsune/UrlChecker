@@ -1,7 +1,8 @@
 """The interface every scanning backend implements.
 
-To add a backend (for example urlscan.io), subclass ``Scanner``, return a
-``ScanResult`` from ``scan``, and add it to the list built in ``bot.py``.
+To add a backend, subclass ``Scanner``, return a ``ScanResult`` from ``scan``,
+and add it to the list built in ``bot.py``. Set ``slow = True`` for a backend
+that takes more than a few seconds.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ class ScanResult:
     threats: list[str] = field(default_factory=list)
     details: str = ""
     report_url: str | None = None
+    screenshot_url: str | None = None
     # How long this result may be reused; None means the cache's default.
     cache_seconds: float | None = None
 
@@ -35,6 +37,9 @@ class ScanError(Exception):
 
 class Scanner(abc.ABC):
     name: str = "scanner"
+    # A slow scanner (for example urlscan.io, which loads the page in a real browser)
+    # runs after the fast ones, and only for links none of them flagged.
+    slow: bool = False
 
     @abc.abstractmethod
     async def scan(self, url: str) -> ScanResult:

@@ -40,7 +40,24 @@ HEADLINES = {
 }
 
 
-def build_embed(url: str, results: list[ScanResult], errors: list[str]) -> discord.Embed:
+FOOTER = "Checks known-bad lists only. A clean result doesn't guarantee a site is safe."
+LIVE_FOOTER = "Checks known-bad lists and a live page scan. A clean result doesn't guarantee a site is safe."
+
+
+def build_embed(
+    url: str,
+    results: list[ScanResult],
+    errors: list[str],
+    notes: list[tuple[str, str]] = (),
+    private: bool = False,
+    live_scan: bool = False,
+) -> discord.Embed:
+    """One embed for one link.
+
+    ``notes`` are extra (name, text) fields that don't change the verdict, such as
+    "scanning..." or "skipped". A screenshot of a page that a scanner flagged is
+    only shown in private replies, so a dangerous page isn't posted in the channel.
+    """
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
     embed = discord.Embed(
         title=f"{ICONS[verdict]} {HEADLINES[verdict]}",
@@ -50,12 +67,19 @@ def build_embed(url: str, results: list[ScanResult], errors: list[str]) -> disco
     for result in results:
         lines = [f"{ICONS[result.verdict]} {result.details}"]
         lines += [f"• {t}" for t in result.threats]
+        links = []
         if result.report_url:
-            lines.append(f"[More details]({result.report_url})")
+            links.append(f"[More details]({result.report_url})")
+        if result.screenshot_url:
+            links.append(f"[Screenshot]({result.screenshot_url})")
+            if embed.image is None and (result.verdict is not Verdict.MALICIOUS or private):
+                embed.set_image(url=result.screenshot_url)
+        if links:
+            lines.append(" · ".join(links))
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
+    for name, text in notes:
+        embed.add_field(name=name, value=text[:1024], inline=False)
     for error in errors:
         embed.add_field(name="Problem", value=error[:1024], inline=False)
-    embed.set_footer(
-        text="Checks known-bad lists only. A clean result doesn't guarantee a site is safe."
-    )
+    embed.set_footer(text=LIVE_FOOTER if live_scan else FOOTER)
     return embed

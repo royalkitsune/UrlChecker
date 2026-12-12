@@ -5,13 +5,14 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 
 import discord
 from discord.ext import commands
 
 from .cooldown import RateLimiter
 from .embeds import build_embed
-from .scanners import ScanError, ScanResult, Scanner
+from .scanners import ScanError, ScanResult, Scanner, Verdict
 from .url_utils import InvalidURL, extract_urls, normalize_url
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,12 @@ log = logging.getLogger(__name__)
 # Most links checked from one message. Each becomes an embed, and Discord caps a
 # message at 10 embeds and 6,000 characters in total.
 MAX_LINKS_PER_MESSAGE = 5
+
+# How long the bot waits for slow scanners (urlscan.io) before giving up on the edit.
+# The scanner has its own 90-second limit; this is a safety net on top of it.
+SLOW_TIMEOUT = 120.0
+
+SCANNING = "⏳ Scanning the live page... (usually under a minute)"
 
 
 async def run_scanners(scanners: list[Scanner], url: str) -> tuple[list[ScanResult], list[str]]:
@@ -39,10 +46,19 @@ async def run_scanners(scanners: list[Scanner], url: str) -> tuple[list[ScanResu
 
 
 class ScanCog(commands.Cog):
-    def __init__(self, bot: discord.Bot, scanners: list[Scanner], limiter: RateLimiter):
+    def __init__(
+        self,
+        bot: discord.Bot,
+        scanners: list[Scanner],
+        limiter: RateLimiter,
+        slow_timeout: float = SLOW_TIMEOUT,
+    ):
         self.bot = bot
         self.scanners = scanners
+        self.fast = [s for s in scanners if not s.slow]
+        self.slow = [s for s in scanners if s.slow]
         self.limiter = limiter
+        self.slow_timeout = slow_timeout
 
     @discord.slash_command(name="scan", description="Check a link against known phishing and malware lists")
     async def scan(
@@ -80,15 +96,69 @@ class ScanCog(commands.Cog):
 
         self.limiter.record(ctx.author.id, len(urls))
         await ctx.defer(ephemeral=private)
-        outcomes = await asyncio.gather(*(run_scanners(self.scanners, u) for u in urls))
-        embeds = [build_embed(u, results, errors) for u, (results, errors) in zip(urls, outcomes)]
+
+        # Step 1: the fast scanners (Safe Browsing) answer in about a second.
+        outcomes = await asyncio.gather(*(run_scanners(self.fast, u) for u in urls))
+        reports = {u: Report(results, errors) for u, (results, errors) in zip(urls, outcomes)}
+
+        # Step 2: a link a fast scanner flagged is done; only the rest go to the slow,
+        # quota-limited scanners, so a known-bad link never spends urlscan quota.
+        pending = []
+        for url, report in reports.items():
+            flagged_by = [r.scanner for r in report.results if r.verdict is Verdict.MALICIOUS]
+            for scanner in self.slow:
+                if flagged_by:
+                    report.notes.append((scanner.name, f"Live scan skipped: already flagged by {', '.join(flagged_by)}."))
+                else:
+                    report.notes.append((scanner.name, SCANNING))
+            if self.slow and not flagged_by:
+                pending.append(url)
+
+        message = await self._send(ctx, self._embeds(reports, private), private)
+        if not pending or message is None:
+            return
+
+        # Step 3: run the slow scanners, then edit the same message once.
         try:
-            await ctx.followup.send(embeds=embeds, ephemeral=private)
+            slow_outcomes = await asyncio.wait_for(
+                asyncio.gather(*(run_scanners(self.slow, u) for u in pending)), self.slow_timeout
+            )
+        except TimeoutError:
+            slow_outcomes = [([], [f"{s.name}: the live scan took too long." for s in self.slow])] * len(pending)
+        for url, (results, errors) in zip(pending, slow_outcomes):
+            report = reports[url]
+            report.notes = [n for n in report.notes if n[1] != SCANNING]
+            report.results += results
+            report.errors += errors
+        try:
+            await message.edit(embeds=self._embeds(reports, private))
+        except discord.HTTPException:
+            log.exception("Couldn't update the scan result with the live scan")
+
+    def _embeds(self, reports: dict[str, "Report"], private: bool) -> list[discord.Embed]:
+        return [
+            build_embed(u, r.results, r.errors, r.notes, private=private, live_scan=bool(self.slow))
+            for u, r in reports.items()
+        ]
+
+    async def _send(self, ctx: discord.ApplicationContext, embeds: list[discord.Embed], private: bool):
+        try:
+            return await ctx.followup.send(embeds=embeds, ephemeral=private, wait=True)
         except discord.HTTPException:
             # Without this the user is left looking at "thinking..." forever.
             log.exception("Couldn't send the scan result")
             await ctx.followup.send("⚠️ Something went wrong showing the result. Please try again.", ephemeral=True)
+            return None
 
     def cog_unload(self):
         for scanner in self.scanners:
             self.bot.loop.create_task(scanner.close())
+
+
+@dataclass
+class Report:
+    """Everything known about one link so far."""
+
+    results: list[ScanResult]
+    errors: list[str]
+    notes: list[tuple[str, str]] = field(default_factory=list)
