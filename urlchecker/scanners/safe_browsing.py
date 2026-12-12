@@ -70,7 +70,8 @@ class SafeBrowsingScanner(Scanner):
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=self._timeout)
+            # trust_env honours HTTPS_PROXY and similar settings, like curl and requests do.
+            self._session = aiohttp.ClientSession(timeout=self._timeout, trust_env=True)
             self._owns_session = True
         return self._session
 
