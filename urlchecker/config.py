@@ -21,8 +21,8 @@ class Settings:
     guild_ids: tuple[int, ...] = ()
     # urlscan.io is optional: with no key the bot runs Safe Browsing only.
     urlscan_api_key: str = ""
-    urlscan_visibility: str = "private"
-    urlscan_daily_limit: int = 40
+    urlscan_visibility: str = "unlisted"
+    urlscan_daily_limit: int = 500
     urlscan_cache_seconds: float = 3600.0
     urlscan_timeout_seconds: float = 90.0
 
@@ -57,7 +57,7 @@ def load_settings() -> Settings:
         guild_ids = tuple(int(g) for g in guilds.replace(" ", "").split(",") if g)
     except ValueError as exc:
         raise ConfigError("DISCORD_GUILD_IDS must be a comma-separated list of server IDs.") from exc
-    visibility = os.getenv("URLSCAN_VISIBILITY", "").strip().lower() or "private"
+    visibility = os.getenv("URLSCAN_VISIBILITY", "").strip().lower() or "unlisted"
     if visibility not in URLSCAN_VISIBILITIES:
         raise ConfigError("URLSCAN_VISIBILITY must be private, unlisted or public.")
     return Settings(
@@ -68,7 +68,7 @@ def load_settings() -> Settings:
         guild_ids=guild_ids,
         urlscan_api_key=os.getenv("URLSCAN_API_KEY", "").strip(),
         urlscan_visibility=visibility,
-        urlscan_daily_limit=_number("URLSCAN_DAILY_LIMIT", 40, int),
+        urlscan_daily_limit=_number("URLSCAN_DAILY_LIMIT", 500, int),
         urlscan_cache_seconds=_number("URLSCAN_CACHE_SECONDS", 3600.0),
         urlscan_timeout_seconds=_number("URLSCAN_TIMEOUT_SECONDS", 90.0),
     )

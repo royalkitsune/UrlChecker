@@ -108,7 +108,7 @@ class UrlscanScanner(Scanner):
     def __init__(
         self,
         api_key: str,
-        visibility: str = "private",
+        visibility: str = "unlisted",
         budget: DailyCounter | None = None,
         first_wait: float = 10.0,
         poll_interval: float = 5.0,

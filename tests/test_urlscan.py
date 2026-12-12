@@ -117,15 +117,15 @@ async def test_submit_then_poll_until_ready(fake_api, make_scanner):
     assert t.sleeps == [10.0, 5.0, 5.0] and fake_api["polls"] == 3
     headers, query, body = fake_api["submits"][0]
     assert headers["API-Key"] == "secret-key" and "UrlCheckerBot" in headers["User-Agent"]
-    assert query == {} and body == {"url": "https://example.com/", "visibility": "private", "tags": ["urlchecker-bot"]}
+    assert query == {} and body == {"url": "https://example.com/", "visibility": "unlisted", "tags": ["urlchecker-bot"]}
     assert scanner.budget.count == 1
 
 
 async def test_visibility_is_sent(fake_api, make_scanner):
     fake_api["results"] = [(200, CLEAN)]
-    scanner, _ = make_scanner(visibility="unlisted")
+    scanner, _ = make_scanner(visibility="private")
     await scanner.scan("https://example.com/")
-    assert fake_api["submits"][0][2]["visibility"] == "unlisted"
+    assert fake_api["submits"][0][2]["visibility"] == "private"
     with pytest.raises(ValueError):
         UrlscanScanner("k", visibility="secret")
 

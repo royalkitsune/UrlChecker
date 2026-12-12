@@ -70,7 +70,7 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 2. Open **Settings & API**, create an API key, and put it in `.env` as `URLSCAN_API_KEY`.
 3. Check your quotas on the account page. Free accounts get 50 private and 1,000 unlisted scans a day. Set `URLSCAN_DAILY_LIMIT` below the quota for the visibility you pick, so you still have some scans left for the website.
 
-**Visibility:** `private` scans can only be seen by someone who has the scan's link. `unlisted` scans stay out of urlscan's public search, but vetted urlscan Pro subscribers can find them. `public` scans are visible to everyone, so avoid it for links your friends share. Please don't scan links that contain personal information.
+**Visibility:** the bot sends every scan as `unlisted` by default: it stays out of urlscan's public search, but vetted urlscan Pro subscribers can find it. `private` scans can only be seen by someone who has the scan's link, but free accounts only get 50 a day. `public` scans are visible to everyone, so avoid it for links your friends share. Please don't scan links that contain personal information.
 
 **Terms:** urlscan.io's [terms](https://urlscan.io/terms/) allow personal, non-commercial use within the quotas.
 
@@ -83,8 +83,8 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 | `SCAN_COOLDOWN_SECONDS` | no | `30` | How long each person waits between scans |
 | `DAILY_SCAN_LIMIT` | no | `2000` | Total scans per day across everyone (`0` = no cap) |
 | `URLSCAN_API_KEY` | no | | urlscan.io key; leave empty to skip live scans |
-| `URLSCAN_VISIBILITY` | no | `private` | `private`, `unlisted` or `public` |
-| `URLSCAN_DAILY_LIMIT` | no | `40` | urlscan.io scans per day across everyone (`0` = no cap) |
+| `URLSCAN_VISIBILITY` | no | `unlisted` | `unlisted`, `private` or `public` |
+| `URLSCAN_DAILY_LIMIT` | no | `500` | urlscan.io scans per day across everyone (`0` = no cap) |
 | `URLSCAN_CACHE_SECONDS` | no | `3600` | How long a urlscan.io result is reused |
 | `URLSCAN_TIMEOUT_SECONDS` | no | `90` | How long to wait for a live scan before giving up |
 | `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |

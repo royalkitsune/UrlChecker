@@ -16,15 +16,15 @@ def env(monkeypatch):
 
 def test_urlscan_is_optional():
     s = load_settings()
-    assert s.urlscan_api_key == "" and s.urlscan_visibility == "private" and s.urlscan_daily_limit == 40
+    assert s.urlscan_api_key == "" and s.urlscan_visibility == "unlisted" and s.urlscan_daily_limit == 500
 
 
 def test_urlscan_settings(env):
     env.setenv("URLSCAN_API_KEY", " abc ")
-    env.setenv("URLSCAN_VISIBILITY", "Unlisted")
+    env.setenv("URLSCAN_VISIBILITY", "Private")
     env.setenv("URLSCAN_DAILY_LIMIT", "200")
     s = load_settings()
-    assert (s.urlscan_api_key, s.urlscan_visibility, s.urlscan_daily_limit) == ("abc", "unlisted", 200)
+    assert (s.urlscan_api_key, s.urlscan_visibility, s.urlscan_daily_limit) == ("abc", "private", 200)
 
 
 def test_bad_visibility(env):
