@@ -52,7 +52,7 @@ async def test_scan_flow_and_cooldown():
     await call(cog, ctx, "evil.example")
     assert scanner.calls == ["http://evil.example/"]
     embed = ctx.responses[-1][1]["embed"]
-    assert "Dangerous" in embed.title and ctx.deferred is False
+    assert "likely dangerous" in embed.title and ctx.deferred is False
 
     ctx2 = FakeCtx()
     await call(cog, ctx2, "evil.example")

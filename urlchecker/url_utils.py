@@ -23,7 +23,11 @@ def normalize_url(raw: str) -> str:
     if "://" not in text:
         text = "http://" + text
 
-    parts = urlsplit(text)
+    try:
+        parts = urlsplit(text)
+        parts.port  # raises ValueError for a bad port such as "example.com:abc"
+    except ValueError as exc:  # e.g. a broken IPv6 address like "http://[::1"
+        raise InvalidURL("That doesn't look like a valid web address.") from exc
     if parts.scheme.lower() not in ("http", "https"):
         raise InvalidURL("Only http:// and https:// links can be checked.")
     host = parts.hostname
@@ -31,4 +35,6 @@ def normalize_url(raw: str) -> str:
         raise InvalidURL("That doesn't look like a valid web address.")
 
     netloc = parts.netloc.rsplit("@", 1)[-1].lower()  # drop any user:password@ part
-    return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
+    url = urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
+    # A backtick would break out of the code span the URL is shown in.
+    return url.replace("`", "%60")

@@ -17,7 +17,7 @@ second backend.
 
 ## Setup
 
-Requires Python 3.10 or newer.
+Requires Python 3.12 or newer (3.13 or 3.14 recommended). Python 3.10 reached end of life in October 2026.
 
 ```bash
 python -m venv .venv

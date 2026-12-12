@@ -64,7 +64,12 @@ class ScanCog(commands.Cog):
         self.limiter.record(ctx.author.id)
         await ctx.defer(ephemeral=private)
         results, errors = await run_scanners(self.scanners, clean)
-        await ctx.followup.send(embed=build_embed(clean, results, errors), ephemeral=private)
+        try:
+            await ctx.followup.send(embed=build_embed(clean, results, errors), ephemeral=private)
+        except discord.HTTPException:
+            # Without this the user is left looking at "thinking..." forever.
+            log.exception("Couldn't send the scan result")
+            await ctx.followup.send("⚠️ Something went wrong showing the result. Please try again.", ephemeral=True)
 
     def cog_unload(self):
         for scanner in self.scanners:

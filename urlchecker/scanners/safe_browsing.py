@@ -20,12 +20,17 @@ THREAT_TYPES = [
     "POTENTIALLY_HARMFUL_APPLICATION",
 ]
 
+# Google's permitted-use rules require hedged wording ("suspected", "may"), a link
+# to more information for each threat type, and the "Advisory provided by Google"
+# attribution: https://developers.google.com/safe-browsing/v4/usage-limits
 THREAT_LABELS = {
-    "MALWARE": "Malware",
-    "SOCIAL_ENGINEERING": "Phishing / deceptive site",
-    "UNWANTED_SOFTWARE": "Unwanted software",
-    "POTENTIALLY_HARMFUL_APPLICATION": "Potentially harmful app",
+    "MALWARE": "[Suspected malware](https://developers.google.com/search/docs/monitor-debug/security/malware)",
+    "SOCIAL_ENGINEERING": "[Suspected phishing / deceptive site](https://www.antiphishing.org/)",
+    "UNWANTED_SOFTWARE": "[May contain unwanted software](https://www.google.com/about/unwanted-software-policy.html)",
+    "POTENTIALLY_HARMFUL_APPLICATION": "[Potentially harmful app](https://developers.google.com/android/play-protect/potentially-harmful-applications)",
 }
+
+ADVISORY = "[Advisory provided by Google](https://developers.google.com/safe-browsing/v4/advisory)"
 
 
 def build_request(url: str) -> dict:
@@ -55,7 +60,7 @@ def parse_response(url: str, payload: dict) -> ScanResult:
         url=url,
         verdict=Verdict.MALICIOUS,
         threats=threats,
-        details="Google flags this site as dangerous.",
+        details=f"Google lists this site as possibly dangerous. {ADVISORY}",
     )
 
 

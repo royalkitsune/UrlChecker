@@ -15,9 +15,13 @@ COLORS = {
 ICONS = {Verdict.SAFE: "✅", Verdict.MALICIOUS: "⛔", Verdict.UNKNOWN: "❔"}
 
 
+MAX_SHOWN_URL = 300  # keeps the embed well under Discord's size limits
+
+
 def defang(url: str) -> str:
     """Make a URL unclickable so a dangerous link isn't one tap away."""
-    return url.replace("http", "hxxp", 1).replace(".", "[.]")
+    shown = url if len(url) <= MAX_SHOWN_URL else url[:MAX_SHOWN_URL] + "…"
+    return shown.replace("http", "hxxp", 1).replace(".", "[.]")
 
 
 def overall_verdict(results: list[ScanResult]) -> Verdict:
@@ -31,7 +35,7 @@ def overall_verdict(results: list[ScanResult]) -> Verdict:
 
 HEADLINES = {
     Verdict.SAFE: "No known threats found",
-    Verdict.MALICIOUS: "Dangerous: do not open this link",
+    Verdict.MALICIOUS: "Warning: this link is likely dangerous",
     Verdict.UNKNOWN: "Couldn't get a clear answer",
 }
 

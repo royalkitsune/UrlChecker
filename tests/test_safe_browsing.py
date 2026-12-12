@@ -26,7 +26,8 @@ def test_parse_match():
     ]}
     r = parse_response("http://bad/", payload)
     assert r.verdict is Verdict.MALICIOUS
-    assert r.threats == ["Malware", "Phishing / deceptive site"]
+    assert [t.split("]")[0] for t in r.threats] == ["[Suspected malware", "[Suspected phishing / deceptive site"]
+    assert "Advisory provided by Google" in r.details
 
 
 @pytest.fixture
