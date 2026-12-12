@@ -332,7 +332,6 @@ async def test_search_escapes_quotes(fake_api, make_scanner):
 
 @pytest.mark.parametrize("status, hits, result", [
     (500, [], None),                                   # search broken
-    (429, [], None),                                   # search quota used up
     (200, [{"task": {}}], None),                       # hit without an id
     (200, [{"task": {"uuid": UUID}}], (404, {})),      # hit whose result is gone
 ])
@@ -380,9 +379,9 @@ async def test_timeout_counts_from_the_start_of_the_scan(fake_api, make_scanner)
     t.now = 0
     real_reuse = scanner._reuse
 
-    async def slow_reuse(url):
+    async def slow_reuse(url, deadline):
         t.now += 20  # a slow search uses up part of the time
-        return await real_reuse(url)
+        return await real_reuse(url, deadline)
 
     scanner._reuse = slow_reuse
     r = await scanner.scan("https://slow.example/")
@@ -450,12 +449,42 @@ def test_fit_to_message_cuts_when_trimming_lines_is_not_enough():
     assert sum(len(e) for e in fit_to_message(embeds)) <= 6000
 
 
-async def test_reuse_works_when_the_budget_is_used_up(fake_api, make_scanner):
+async def test_reuse_is_skipped_when_the_budget_is_used_up(fake_api, make_scanner):
     fake_api["search_hits"] = [{"task": {"uuid": UUID}}]
     fake_api["results"] = [(200, PHISH)]
-    scanner, _ = make_scanner(budget=DailyCounter(0))
+    scanner, _ = make_scanner(budget=DailyCounter(1))
+    scanner.budget.record()
+    with pytest.raises(ScanError, match="limit reached"):
+        await scanner.scan("https://example.com/")
+    assert fake_api["searches"] == [] and fake_api["submits"] == []
+
+
+async def test_reuse_search_429_falls_back_to_a_fresh_scan(fake_api, make_scanner):
+    fake_api["search_status"] = 429
+    fake_api["results"] = [(200, CLEAN)]
+    scanner, _ = make_scanner()
     r = await scanner.scan("https://example.com/")
-    assert r.verdict is Verdict.MALICIOUS and fake_api["submits"] == []
+    assert r.verdict is Verdict.SAFE and "Reused" not in r.details
+    assert len(fake_api["searches"]) == 1 and len(fake_api["submits"]) == 1
+    assert scanner._paused_until == 0.0
+
+
+async def test_reuse_result_fetch_429_falls_back_to_a_fresh_scan(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": "a"}}, {"task": {"uuid": UUID}}]
+    fake_api["results"] = [(429, {}), (200, CLEAN)]
+    scanner, _ = make_scanner()
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.SAFE and "Reused" not in r.details
+    assert len(fake_api["submits"]) == 1 and scanner._paused_until == 0.0
+
+
+async def test_reuse_is_skipped_when_little_time_is_left(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": UUID}}]
+    fake_api["results"] = [(200, PHISH)]
+    scanner, _ = make_scanner(timeout=20, first_wait=25)
+    r = await scanner.scan("https://example.com/")
+    assert fake_api["searches"] == [] and "taking a while" in r.details and r.report_url.endswith(f"{UUID}/")
+    assert fake_api["polls"] == 0
 
 
 async def test_non_json_result_is_an_unexpected_reply(fake_api, make_scanner):

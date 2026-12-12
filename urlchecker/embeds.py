@@ -52,10 +52,14 @@ def build_embed(
     errors: list[str],
     notes: list[tuple[str, str]] = (),
     live_scan: bool = False,
+    incomplete: bool = False,
 ) -> discord.Embed:
     """One embed for one link. ``notes`` are extra (name, text) fields that don't
-    change the verdict, such as "scanning..." or "skipped"."""
+    change the verdict, such as "scanning..." or "skipped". ``incomplete`` means a main
+    scanner failed, so a clean result can't be called safe."""
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
+    if incomplete and verdict is Verdict.SAFE:
+        verdict = Verdict.UNKNOWN
     embed = discord.Embed(
         title=f"{ICONS[verdict]} {HEADLINES[verdict]}",
         description=f"`{defang(url)}`",

@@ -184,7 +184,7 @@ class UrlscanScanner(HttpScanner):
         # The whole scan (reuse check, submit and polling) fits in ``timeout`` seconds.
         deadline = self._clock() + self.timeout
         try:
-            reused = await self._reuse(url)
+            reused = await self._reuse(url, deadline)
             if reused is not None:
                 return reused
             submitted = await self._submit(url)
@@ -196,25 +196,34 @@ class UrlscanScanner(HttpScanner):
         except (ValueError, AttributeError) as exc:  # a garbled reply, e.g. during an outage
             raise ScanError("urlscan.io sent an unexpected reply. Try again later.") from exc
 
-    async def _reuse(self, url: str) -> ScanResult | None:
+    async def _reuse(self, url: str, deadline: float) -> ScanResult | None:
         """Return a recent scan of exactly this link that flagged it, if there is one.
 
         Only a flagged result is reused. A "clean" result can't be trusted later: someone can
         get a page scanned while it looks harmless (through this bot or on the website), then
         swap in a phishing page. So clean links always get a fresh scan, and reuse saves quota
-        and time on links that are already known to be bad. Reuse costs no scan quota, so it
-        works even when the daily scan budget is used up. Any problem here just means a
+        and time on links that are already known to be bad. Reuse
+        is skipped when the daily scan budget is used up. Any problem here just means a
         fresh scan, so it never blocks the user.
         """
         if self.reuse_hours <= 0 or self._clock() < self._paused_until:
             return None
+        if self.budget is not None and not self.budget.available():
+            return None
+        # Stop looking when too little time is left to submit and poll a fresh scan.
+        stop_at = deadline - (self.first_wait + self.poll_interval)
         minutes = max(1, round(self.reuse_hours * 60))
         escaped = url.replace("\\", "\\\\").replace('"', '\\"')
         query = f'task.url.keyword:"{escaped}" AND date:>now-{minutes}m'
         session = await self._get_session()
         try:
             params = {"q": query, "size": str(REUSE_CANDIDATES)}
+            if self._clock() >= stop_at:
+                return None
             async with session.get(SEARCH_ENDPOINT, headers=self._headers, params=params) as resp:
+                if resp.status == 429:
+                    log.info("urlscan.io reuse lookup rate-limited; scanning fresh")
+                    return None
                 if resp.status != 200:
                     log.info("urlscan.io search returned HTTP %s; scanning fresh", resp.status)
                     return None
@@ -223,7 +232,12 @@ class UrlscanScanner(HttpScanner):
                 uuid = (hit.get("task") or {}).get("uuid") or hit.get("_id")
                 if not uuid:
                     continue
+                if self._clock() >= stop_at:
+                    return None
                 async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
+                    if resp.status == 429:
+                        log.info("urlscan.io reuse lookup rate-limited; scanning fresh")
+                        return None
                     if resp.status != 200:
                         continue
                     result = parse_result(url, uuid, await resp.json())
@@ -285,6 +299,8 @@ class UrlscanScanner(HttpScanner):
 
     async def _poll(self, url: str, uuid: str, deadline: float) -> ScanResult:
         session = await self._get_session()
+        if self._clock() + self.first_wait > deadline:
+            return self._taking_a_while(url, uuid)
         await self._sleep(self.first_wait)
         while True:
             wait = self.poll_interval
@@ -308,15 +324,18 @@ class UrlscanScanner(HttpScanner):
                 # The scan exists and used quota, so keep trying; the user still gets the report link.
                 log.info("urlscan.io result check failed (%r); trying again", exc)
             if self._clock() + wait > deadline:
-                return ScanResult(
-                    self.name,
-                    url,
-                    Verdict.UNKNOWN,
-                    details="The live scan is taking a while. Check the full report in a minute.",
-                    report_url=REPORT_URL.format(uuid=uuid),
-                    cache_seconds=0,
-                )
+                return self._taking_a_while(url, uuid)
             await self._sleep(wait)
+
+    def _taking_a_while(self, url: str, uuid: str) -> ScanResult:
+        return ScanResult(
+            self.name,
+            url,
+            Verdict.UNKNOWN,
+            details="The live scan is taking a while. Check the full report in a minute.",
+            report_url=REPORT_URL.format(uuid=uuid),
+            cache_seconds=0,
+        )
 
     def _pause(self, resp: aiohttp.ClientResponse) -> None:
         self._paused_until = self._clock() + _reset_after(resp)

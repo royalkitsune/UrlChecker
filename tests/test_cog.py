@@ -204,7 +204,7 @@ async def test_safe_browsing_error_still_runs_live_scan():
     assert slow.calls == ["http://a.example/"]
     edited = ctx.edits[0]["embeds"][0]
     assert "Google Safe Browsing: down" in str([f.value for f in edited.fields])
-    assert "No known threats" in edited.title
+    assert "Couldn't get a clear answer" in edited.title and "live page scan" not in edited.footer.text
 
 
 async def test_live_scan_crash_keeps_safe_browsing():
@@ -293,7 +293,11 @@ async def test_unknown_live_scan_keeps_the_safe_headline():
 
 
 async def test_failed_edit_keeps_a_malicious_live_verdict_red():
-    cog = live_cog(Clean(), Live(verdict=Verdict.MALICIOUS))
+    class Linked(Live):
+        async def scan(self, url):
+            return ScanResult(self.name, url, Verdict.MALICIOUS, details="live", report_url="https://urlscan.io/result/x/")
+
+    cog = live_cog(Clean(), Linked())
     ctx = EditableCtx()
     calls = []
 
@@ -307,6 +311,34 @@ async def test_failed_edit_keeps_a_malicious_live_verdict_red():
     final = calls[-1]["embeds"][0]
     assert len(calls) == 2 and "likely dangerous" in final.title
     assert field(final, "urlscan.io").startswith("⛔ Flagged by the live scan.")
+
+
+async def test_failed_edit_keeps_the_report_link_of_a_slow_unknown_result():
+    class Slow(Live):
+        async def scan(self, url):
+            return ScanResult(self.name, url, Verdict.UNKNOWN, details="The live scan is taking a while.\nmore",
+                              report_url="https://urlscan.io/result/x/")
+
+    cog = live_cog(Clean(), Slow())
+    ctx = EditableCtx()
+    calls = []
+
+    async def flaky_edit(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad Request"), "too long")
+
+    ctx._edit = flaky_edit
+    await call(cog, ctx, "a.example")
+    final = calls[-1]["embeds"][0]
+    assert "https://urlscan.io/result/x/" in field(final, "urlscan.io") and "more" not in field(final, "urlscan.io")
+
+
+async def test_slow_error_does_not_downgrade_a_safe_headline():
+    cog = live_cog(Clean(), Live(crash=True))
+    ctx = EditableCtx()
+    await call(cog, ctx, "a.example")
+    assert "No known threats" in ctx.edits[0]["embeds"][0].title
 
 
 def test_hard_cut_keeps_the_report_link():

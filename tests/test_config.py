@@ -42,3 +42,10 @@ def test_urlscan_timeout_has_a_minimum(env):
         load_settings()
     env.setenv("URLSCAN_TIMEOUT_SECONDS", "15")
     assert load_settings().urlscan_timeout_seconds == 15
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_non_finite_numbers_are_rejected(env, value):
+    env.setenv("SCAN_COOLDOWN_SECONDS", value)
+    with pytest.raises(ConfigError, match="SCAN_COOLDOWN_SECONDS"):
+        load_settings()

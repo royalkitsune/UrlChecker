@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -45,6 +46,8 @@ def _timeout() -> float:
     if value < MIN_URLSCAN_TIMEOUT:
         raise ConfigError(f"URLSCAN_TIMEOUT_SECONDS must be at least {MIN_URLSCAN_TIMEOUT:g}.")
     return value
+
+
 def _number(name: str, default: float, cast=float):
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -53,11 +56,11 @@ def _number(name: str, default: float, cast=float):
         value = cast(raw)
     except ValueError as exc:
         raise ConfigError(f"{name} must be a number, got {raw!r}.") from exc
+    if not math.isfinite(value):
+        raise ConfigError(f"{name} must be a finite number, got {raw!r}.")
     if value < 0:
         raise ConfigError(f"{name} must not be negative.")
     return value
-
-
 
 
 def load_settings() -> Settings:

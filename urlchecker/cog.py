@@ -100,7 +100,7 @@ class ScanCog(commands.Cog):
 
         # Step 1: the fast scanners (Safe Browsing) answer in about a second.
         outcomes = await asyncio.gather(*(run_scanners(self.fast, u) for u in urls))
-        reports = {u: Report(results, errors) for u, (results, errors) in zip(urls, outcomes)}
+        reports = {u: Report(results, errors, fast_error=bool(errors)) for u, (results, errors) in zip(urls, outcomes)}
 
         # Step 2: a link a fast scanner flagged is done; only the rest go to the slow,
         # quota-limited scanners, so a known-bad link never spends urlscan quota.
@@ -134,12 +134,15 @@ class ScanCog(commands.Cog):
             slow_names = {s.name for s in self.slow}
             for report in reports.values():
                 if any(r.scanner in slow_names for r in report.results):
-                    # Keep a malicious live verdict (shortened) so the headline can't turn green.
+                    # Keep a shortened form of each live result that has a report link.
                     report.results = [
-                        ScanResult(r.scanner, r.url, r.verdict, r.threats, "Flagged by the live scan.", r.report_url)
-                        if r.scanner in slow_names and r.verdict is Verdict.MALICIOUS else r
+                        ScanResult(
+                            r.scanner, r.url, r.verdict, r.threats,
+                            "Flagged by the live scan." if r.verdict is Verdict.MALICIOUS else r.details.split("\n")[0],
+                            r.report_url,
+                        ) if r.scanner in slow_names else r
                         for r in report.results
-                        if r.scanner not in slow_names or r.verdict is Verdict.MALICIOUS
+                        if r.scanner not in slow_names or r.report_url
                     ]
                     report.errors.append("Couldn't show the live scan result. Please try again.")
             try:
@@ -164,7 +167,8 @@ class ScanCog(commands.Cog):
                 r.errors,
                 r.notes + ([(s.name, SCANNING) for s in self.slow] if r.pending else []),
                 # Only when a live scan actually judged the page, not when it was refused or slow.
-                live_scan=any(x.scanner in slow_names and x.verdict in answered for x in r.results),
+                live_scan=not r.fast_error and any(x.scanner in slow_names and x.verdict in answered for x in r.results),
+                incomplete=r.fast_error,
             )
             for u, r in reports.items()
         ])
@@ -191,3 +195,4 @@ class Report:
     errors: list[str]
     notes: list[tuple[str, str]] = field(default_factory=list)
     pending: bool = False  # waiting for the slow scanners
+    fast_error: bool = False  # a fast scanner (Safe Browsing) failed
