@@ -48,7 +48,7 @@ def _number(name: str, default: float, cast=float):
     return value
 
 
-URLSCAN_VISIBILITIES = ("private", "unlisted", "public")
+from .scanners.urlscan import VISIBILITIES as URLSCAN_VISIBILITIES
 
 
 def load_settings() -> Settings:

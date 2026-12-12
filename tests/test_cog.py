@@ -91,7 +91,7 @@ async def test_message_command_scans_each_link_privately():
     await cog.scan_message.callback(cog, ctx, msg)
     assert scanner.calls == ["https://a.example/", "https://b.example/x"]
     assert ctx.deferred is True and len(ctx.responses[-1][1]["embeds"]) == 2
-    assert cog.limiter._count == 2
+    assert cog.limiter.daily.count == 2
 
 
 async def test_message_command_without_links():

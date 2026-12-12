@@ -11,6 +11,8 @@ import abc
 import enum
 from dataclasses import dataclass, field
 
+import aiohttp
+
 
 class Verdict(enum.Enum):
     SAFE = "safe"            # the backend checked and found nothing
@@ -46,3 +48,23 @@ class Scanner(abc.ABC):
 
     async def close(self) -> None:  # pragma: no cover - optional hook
         """Release any resources held by the backend."""
+
+
+class HttpScanner(Scanner):
+    """A scanner that calls a web API through one reused aiohttp session."""
+
+    def __init__(self, timeout: float, session: aiohttp.ClientSession | None = None) -> None:
+        self._session = session
+        self._owns_session = session is None
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            # trust_env honours HTTPS_PROXY and similar settings, like curl and requests do.
+            self._session = aiohttp.ClientSession(timeout=self._timeout, trust_env=True)
+            self._owns_session = True
+        return self._session
+
+    async def close(self) -> None:
+        if self._owns_session and self._session is not None and not self._session.closed:
+            await self._session.close()

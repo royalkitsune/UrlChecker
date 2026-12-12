@@ -107,12 +107,11 @@ class ScanCog(commands.Cog):
         pending = []
         for url, report in reports.items():
             flagged_by = [r.scanner for r in report.results if r.verdict is Verdict.MALICIOUS]
-            for scanner in self.slow:
-                if flagged_by:
-                    report.notes.append((scanner.name, f"Live scan skipped: already flagged by {', '.join(flagged_by)}."))
-                else:
-                    report.notes.append((scanner.name, SCANNING))
-            if self.slow and not flagged_by:
+            if flagged_by:
+                skipped = f"Live scan skipped: already flagged by {', '.join(flagged_by)}."
+                report.notes += [(s.name, skipped) for s in self.slow]
+            elif self.slow:
+                report.pending = True
                 pending.append(url)
 
         message = await self._send(ctx, self._embeds(reports, private), private)
@@ -124,7 +123,7 @@ class ScanCog(commands.Cog):
         slow_outcomes = await asyncio.gather(*(self._run_slow(u) for u in pending))
         for url, (results, errors) in zip(pending, slow_outcomes):
             report = reports[url]
-            report.notes = [n for n in report.notes if n[1] != SCANNING]
+            report.pending = False
             report.results += results
             report.errors += errors
         try:
@@ -142,7 +141,13 @@ class ScanCog(commands.Cog):
         slow_names = {s.name for s in self.slow}
         return [
             # The footer only mentions a live scan for links that actually got one.
-            build_embed(u, r.results, r.errors, r.notes, live_scan=any(x.scanner in slow_names for x in r.results))
+            build_embed(
+                u,
+                r.results,
+                r.errors,
+                r.notes + ([(s.name, SCANNING) for s in self.slow] if r.pending else []),
+                live_scan=any(x.scanner in slow_names for x in r.results),
+            )
             for u, r in reports.items()
         ]
 
@@ -167,3 +172,4 @@ class Report:
     results: list[ScanResult]
     errors: list[str]
     notes: list[tuple[str, str]] = field(default_factory=list)
+    pending: bool = False  # waiting for the slow scanners

@@ -22,7 +22,7 @@ import aiohttp
 import discord
 
 from ..cooldown import DailyCounter
-from .base import ScanError, ScanResult, Scanner, Verdict
+from .base import HttpScanner, ScanError, ScanResult, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +55,10 @@ def _clean(text: str, limit: int = 100) -> str:
     text = re.sub(r"(?i)http", "hxxp", text)  # page text can't become a clickable link
     text = discord.utils.escape_markdown(text).replace("]", "\\]")
     return discord.utils.escape_mentions(text)
+
+
+def _capitalize(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _hosting_company(asnname: str) -> str:
@@ -114,13 +118,13 @@ def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
         scanner=UrlscanScanner.name,
         url=url,
         verdict=Verdict.MALICIOUS if flagged else Verdict.SAFE,
-        threats=[_clean(c, 40)[:1].upper() + _clean(c, 40)[1:] for c in categories[:5]] if flagged else [],
+        threats=[_capitalize(_clean(c, 40)) for c in categories[:5]] if flagged else [],
         details="\n".join(lines),
         report_url=REPORT_URL.format(uuid=uuid),
     )
 
 
-class UrlscanScanner(Scanner):
+class UrlscanScanner(HttpScanner):
     name = "urlscan.io"
     slow = True
 
@@ -138,6 +142,7 @@ class UrlscanScanner(Scanner):
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        super().__init__(15.0, session)
         if visibility not in VISIBILITIES:
             raise ValueError(f"visibility must be one of {', '.join(VISIBILITIES)}")
         self._headers = {"API-Key": api_key, "User-Agent": USER_AGENT}
@@ -147,19 +152,10 @@ class UrlscanScanner(Scanner):
         self.poll_interval = poll_interval
         self.timeout = timeout
         self.reuse_hours = reuse_hours
-        self._session = session
-        self._owns_session = session is None
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._sleep = sleep
         self._clock = clock
         self._paused_until = 0.0  # set after a 429, from urlscan's X-Rate-Limit-Reset-After
-        self._http_timeout = aiohttp.ClientTimeout(total=15)
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=self._http_timeout, trust_env=True)
-            self._owns_session = True
-        return self._session
 
     async def scan(self, url: str) -> ScanResult:
         try:
@@ -294,7 +290,3 @@ class UrlscanScanner(Scanner):
             return str(data.get("message") or data.get("description") or "")
         except (ValueError, aiohttp.ClientError):
             return ""
-
-    async def close(self) -> None:
-        if self._owns_session and self._session is not None and not self._session.closed:
-            await self._session.close()

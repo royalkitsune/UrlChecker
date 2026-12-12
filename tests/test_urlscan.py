@@ -1,5 +1,6 @@
 import pytest
 from aiohttp import web
+from conftest import serve
 
 from urlchecker.cooldown import DailyCounter
 from urlchecker.embeds import build_embed
@@ -107,18 +108,13 @@ async def fake_api():
     app.router.add_get("/api/v1/search", search)
     app.router.add_post("/api/v1/scan", submit)
     app.router.add_get("/api/v1/result/{uuid}/", result)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
     original = urlscan.SUBMIT_ENDPOINT, urlscan.RESULT_ENDPOINT, urlscan.SEARCH_ENDPOINT
-    urlscan.SEARCH_ENDPOINT = f"http://127.0.0.1:{port}/api/v1/search"
-    urlscan.SUBMIT_ENDPOINT = f"http://127.0.0.1:{port}/api/v1/scan"
-    urlscan.RESULT_ENDPOINT = f"http://127.0.0.1:{port}/api/v1/result/{{uuid}}/"
-    yield state
+    async with serve(app) as base:
+        urlscan.SEARCH_ENDPOINT = f"{base}/api/v1/search"
+        urlscan.SUBMIT_ENDPOINT = f"{base}/api/v1/scan"
+        urlscan.RESULT_ENDPOINT = f"{base}/api/v1/result/{{uuid}}/"
+        yield state
     urlscan.SUBMIT_ENDPOINT, urlscan.RESULT_ENDPOINT, urlscan.SEARCH_ENDPOINT = original
-    await runner.cleanup()
 
 
 @pytest.fixture
