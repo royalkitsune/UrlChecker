@@ -283,3 +283,10 @@ async def test_failed_edit_replaces_the_scanning_line():
     final = calls[-1]["embeds"][0]
     assert len(calls) == 2 and "Couldn't show the live scan result" in field(final, "Problem")
     assert "Scanning" not in str([f.value for f in final.fields])
+
+
+async def test_unknown_live_scan_keeps_the_safe_headline():
+    cog = live_cog(Clean(), Live(verdict=Verdict.UNKNOWN))
+    ctx = EditableCtx()
+    await call(cog, ctx, "new.example")
+    assert "No known threats" in ctx.edits[0]["embeds"][0].title

@@ -408,3 +408,51 @@ def test_fit_to_message_trims_long_fields():
     assert sum(len(e) for e in embeds) <= MESSAGE_LIMIT
     value = embeds[0].fields[0].value
     assert value.startswith("⛔ urlscan.io flagged") and value.endswith(f"/result/{UUID}/)")
+
+
+def _result(verdict):
+    from urlchecker.scanners import ScanResult
+    return ScanResult("x", "https://a.example/", verdict)
+
+
+def test_overall_verdict_unknown_does_not_undo_safe():
+    from urlchecker.embeds import overall_verdict
+    assert overall_verdict([_result(Verdict.SAFE), _result(Verdict.UNKNOWN)]) is Verdict.SAFE
+    assert overall_verdict([_result(Verdict.UNKNOWN)]) is Verdict.UNKNOWN
+    assert overall_verdict([_result(Verdict.SAFE), _result(Verdict.MALICIOUS)]) is Verdict.MALICIOUS
+
+
+async def test_poll_retries_after_a_502(fake_api, make_scanner):
+    fake_api["results"] = [(502, {}), (200, CLEAN)]
+    scanner, _ = make_scanner(reuse_hours=0)
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.SAFE and fake_api["polls"] == 2
+
+
+async def test_submit_reply_without_uuid_keeps_the_slot(fake_api, make_scanner):
+    fake_api["submit_body"] = {}
+    scanner, _ = make_scanner(budget=DailyCounter(5))
+    with pytest.raises(ScanError, match="unexpected reply"):
+        await scanner.scan("https://a.example/")
+    assert scanner.budget.count == 1
+
+
+async def test_failed_submit_releases_the_slot(fake_api, make_scanner):
+    fake_api["submit_status"], fake_api["submit_body"] = 500, {}
+    scanner, _ = make_scanner(budget=DailyCounter(5))
+    with pytest.raises(ScanError, match="HTTP 500"):
+        await scanner.scan("https://a.example/")
+    assert scanner.budget.count == 0
+
+
+def test_fit_to_message_cuts_when_trimming_lines_is_not_enough():
+    import discord
+    from urlchecker.embeds import fit_to_message
+    embeds = []
+    for _ in range(5):
+        e = discord.Embed(title="t" * 200, description="d" * 500)
+        for n in range(3):
+            e.add_field(name=f"f{n}", value="v" * 1000, inline=False)
+        embeds.append(e)
+    assert sum(len(e) for e in embeds) > 6000
+    assert sum(len(e) for e in fit_to_message(embeds)) <= 6000

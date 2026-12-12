@@ -28,8 +28,8 @@ def main() -> None:
     # Results are reused for 5 minutes so repeat scans of a link don't use API quota.
     scanners: list[Scanner] = [CachedScanner(SafeBrowsingScanner(settings.safe_browsing_api_key), ttl=300)]
     if settings.urlscan_api_key:
-        # The live page scan runs only for links Safe Browsing didn't flag. Its results are kept
-        # longer (1 hour by default) because each scan uses the small free urlscan.io quota.
+        # The live page scan runs only for links Safe Browsing didn't flag. Flagged results are
+        # kept for URLSCAN_CACHE_SECONDS (1 hour by default); clean results are never kept.
         urlscan = UrlscanScanner(
             settings.urlscan_api_key,
             visibility=settings.urlscan_visibility,

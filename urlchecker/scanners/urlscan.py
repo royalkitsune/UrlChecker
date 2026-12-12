@@ -143,6 +143,10 @@ def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
     )
 
 
+class _AcceptedError(ScanError):
+    """urlscan.io accepted the request (HTTP 200) but the reply was unusable."""
+
+
 class UrlscanScanner(HttpScanner):
     name = "urlscan.io"
     slow = True
@@ -243,6 +247,8 @@ class UrlscanScanner(HttpScanner):
             day = self.budget.record() if self.budget is not None else None
             try:
                 submitted = await self._post(url)
+            except _AcceptedError:
+                raise  # urlscan answered 200, so the scan may have used quota: keep the slot
             except ScanError:
                 if self.budget is not None:
                     self.budget.release(day)
@@ -261,7 +267,7 @@ class UrlscanScanner(HttpScanner):
                 data = await resp.json()
                 uuid = data.get("uuid")
                 if not uuid:
-                    raise ScanError("urlscan.io sent an unexpected reply. Try again later.")
+                    raise _AcceptedError("urlscan.io sent an unexpected reply. Try again later.")
                 return uuid
             if resp.status == 400:
                 message = await self._message(resp)
@@ -289,7 +295,9 @@ class UrlscanScanner(HttpScanner):
                         return parse_result(url, uuid, await resp.json())
                     if resp.status == 410:
                         raise ScanError("The scan was removed.")
-                    if resp.status not in (404, 429):
+                    if resp.status >= 500:  # a passing server hiccup: the scan still exists
+                        log.info("urlscan.io result check got HTTP %s; trying again", resp.status)
+                    elif resp.status not in (404, 429):
                         raise ScanError(f"urlscan.io returned an error (HTTP {resp.status}). Try again later.")
                     if resp.status == 429:  # the result-fetch limit: wait for its reset, don't hammer it
                         wait = max(wait, _reset_after(resp))

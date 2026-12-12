@@ -28,7 +28,9 @@ def overall_verdict(results: list[ScanResult]) -> Verdict:
     verdicts = {r.verdict for r in results}
     if Verdict.MALICIOUS in verdicts:
         return Verdict.MALICIOUS
-    if verdicts == {Verdict.SAFE}:
+    # A scanner that couldn't decide (urlscan refused the link or was slow) doesn't undo
+    # another scanner's clean answer; its own field still says what happened.
+    if Verdict.SAFE in verdicts:
         return Verdict.SAFE
     return Verdict.UNKNOWN
 
@@ -91,4 +93,21 @@ def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
                 if len(lines) > 2 + keep:
                     value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])
                     embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
+    # Still too long (several very long URLs): cut the longest fields' text until it fits.
+    over = sum(len(e) for e in embeds) - MESSAGE_LIMIT
+    fields = sorted(
+        ((e, i) for e in embeds for i in range(len(e.fields))),
+        key=lambda ei: len(ei[0].fields[ei[1]].value),
+        reverse=True,
+    )
+    for embed, i in fields:
+        if over <= 0:
+            break
+        f = embed.fields[i]
+        cut = min(over + 1, len(f.value) - 1)
+        if cut <= 0:
+            continue
+        value = f.value[: len(f.value) - cut] + "…"
+        embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
+        over -= cut - 1
     return embeds

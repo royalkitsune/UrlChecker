@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from urlchecker import config
@@ -7,8 +9,9 @@ from urlchecker.config import ConfigError, load_settings
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
     monkeypatch.setattr(config, "load_dotenv", lambda: None)  # ignore any real .env file
-    for name in ("URLSCAN_API_KEY", "URLSCAN_VISIBILITY", "URLSCAN_DAILY_LIMIT", "DISCORD_GUILD_IDS"):
-        monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        if name.startswith(("URLSCAN_", "SCAN_", "DAILY_", "DISCORD_", "SAFE_BROWSING_")):
+            monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DISCORD_TOKEN", "t")
     monkeypatch.setenv("SAFE_BROWSING_API_KEY", "k")
     return monkeypatch
