@@ -365,7 +365,7 @@ def test_clean_live_results_are_not_cached():
     assert parse_result("https://a.example/", UUID, PHISH).cache_seconds is None
 
 
-async def test_no_search_while_paused_or_out_of_budget(fake_api, make_scanner):
+async def test_no_search_while_paused(fake_api, make_scanner):
     fake_api["submit_status"] = 429
     scanner, _ = make_scanner()
     with pytest.raises(ScanError):
@@ -373,14 +373,6 @@ async def test_no_search_while_paused_or_out_of_budget(fake_api, make_scanner):
     with pytest.raises(ScanError):
         await scanner.scan("https://a.example/")
     assert len(fake_api["searches"]) == 1  # the second scan didn't search during the pause
-
-    fake_api["submit_status"] = 200
-    full = DailyCounter(1)
-    full.record()
-    scanner2, _ = make_scanner(budget=full)
-    with pytest.raises(ScanError, match="limit reached for today"):
-        await scanner2.scan("https://b.example/")
-    assert len(fake_api["searches"]) == 1
 
 
 async def test_timeout_counts_from_the_start_of_the_scan(fake_api, make_scanner):
@@ -456,3 +448,30 @@ def test_fit_to_message_cuts_when_trimming_lines_is_not_enough():
         embeds.append(e)
     assert sum(len(e) for e in embeds) > 6000
     assert sum(len(e) for e in fit_to_message(embeds)) <= 6000
+
+
+async def test_reuse_works_when_the_budget_is_used_up(fake_api, make_scanner):
+    fake_api["search_hits"] = [{"task": {"uuid": UUID}}]
+    fake_api["results"] = [(200, PHISH)]
+    scanner, _ = make_scanner(budget=DailyCounter(0))
+    r = await scanner.scan("https://example.com/")
+    assert r.verdict is Verdict.MALICIOUS and fake_api["submits"] == []
+
+
+async def test_non_json_result_is_an_unexpected_reply(fake_api, make_scanner):
+    async def html(request):
+        return web.Response(text="<html>oops</html>", content_type="text/html")
+
+    fake_api["results"] = [(200, CLEAN)]
+    scanner, _ = make_scanner(reuse_hours=0)
+    original = urlscan.RESULT_ENDPOINT
+    app = web.Application()
+    app.router.add_get("/api/v1/result/{uuid}/", html)
+    from conftest import serve
+    async with serve(app) as other:
+        urlscan.RESULT_ENDPOINT = f"{other}/api/v1/result/{{uuid}}/"
+        try:
+            with pytest.raises(ScanError, match="unexpected reply"):
+                await scanner.scan("https://a.example/")
+        finally:
+            urlscan.RESULT_ENDPOINT = original

@@ -104,10 +104,16 @@ def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
         if over <= 0:
             break
         f = embed.fields[i]
-        cut = min(over + 1, len(f.value) - 1)
+        # Never cut through a trailing report link: cut the text before it instead.
+        head, sep, last = f.value.rpartition("\n")
+        if sep and last.startswith("[More details]("):
+            body, tail = head, sep + last
+        else:
+            body, tail = f.value, ""
+        cut = min(over + 1, len(body) - 1)
         if cut <= 0:
             continue
-        value = f.value[: len(f.value) - cut] + "…"
+        value = body[: len(body) - cut] + "…" + tail
         embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
         over -= cut - 1
     return embeds

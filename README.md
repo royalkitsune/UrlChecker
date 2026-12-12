@@ -17,7 +17,7 @@ You can also right-click (or long-press on mobile) any message and pick **Apps >
 
 **What it checks today:** [Google Safe Browsing](https://developers.google.com/safe-browsing), Google's lists
 of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
-phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a link to the full report, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. If any urlscan.io scan of the exact same link from the last 24 hours flagged it, the bot reuses that result, which is instant and uses no scan quota. A clean result is never reused, because a page can be swapped for a phishing page after it was scanned.
+phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a link to the full report, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. The bot checks the few most recent urlscan.io scans of the exact same link from the last 24 hours (configurable) and, if one flagged it, reuses that result, which is instant and uses no scan quota. A clean result is never reused, because a page can be swapped for a phishing page after it was scanned.
 
 ## Setup
 
@@ -86,7 +86,7 @@ charge for it. See [Permitted use](https://developers.google.com/safe-browsing/r
 | `URLSCAN_VISIBILITY` | no | `unlisted` | `unlisted`, `private` or `public` |
 | `URLSCAN_DAILY_LIMIT` | no | `500` | urlscan.io scans per day across everyone (`0` = no cap) |
 | `URLSCAN_CACHE_SECONDS` | no | `3600` | How long the bot remembers a flagged urlscan.io result (clean results are never kept) |
-| `URLSCAN_TIMEOUT_SECONDS` | no | `90` | How long to wait for a live scan before giving up |
+| `URLSCAN_TIMEOUT_SECONDS` | no (minimum 15) | `90` | How long to wait for a live scan before giving up |
 | `URLSCAN_REUSE_HOURS` | no | `24` | Reuse a urlscan.io scan of the same link that flagged it, from this many hours back (`0` = always scan fresh) |
 | `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |
 

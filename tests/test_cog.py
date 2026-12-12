@@ -290,3 +290,36 @@ async def test_unknown_live_scan_keeps_the_safe_headline():
     ctx = EditableCtx()
     await call(cog, ctx, "new.example")
     assert "No known threats" in ctx.edits[0]["embeds"][0].title
+
+
+async def test_failed_edit_keeps_a_malicious_live_verdict_red():
+    cog = live_cog(Clean(), Live(verdict=Verdict.MALICIOUS))
+    ctx = EditableCtx()
+    calls = []
+
+    async def flaky_edit(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad Request"), "too long")
+
+    ctx._edit = flaky_edit
+    await call(cog, ctx, "a.example")
+    final = calls[-1]["embeds"][0]
+    assert len(calls) == 2 and "likely dangerous" in final.title
+    assert field(final, "urlscan.io").startswith("⛔ Flagged by the live scan.")
+
+
+def test_hard_cut_keeps_the_report_link():
+    from urlchecker.embeds import build_embed, fit_to_message
+    link = "[More details](https://urlscan.io/result/x/)"
+    embeds = []
+    for _ in range(5):
+        e = build_embed("https://a.example/", [], [])
+        for n in ("A", "B"):
+            e.add_field(name=n, value="x" * 500 + "\n" + link, inline=False)
+        e.add_field(name="C", value=("y" * 1000) + "\n" + link, inline=False)
+        embeds.append(e)
+    assert sum(len(e) for e in embeds) > 6000
+    fit_to_message(embeds)
+    assert sum(len(e) for e in embeds) <= 6000
+    assert all(f.value.endswith("\n" + link) for e in embeds for f in e.fields)

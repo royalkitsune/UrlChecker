@@ -61,7 +61,7 @@ class ScanCog(commands.Cog):
         self.limiter = limiter
         self.slow_timeout = slow_timeout
 
-    @discord.slash_command(name="scan", description="Check a link against known phishing and malware lists")
+    @discord.slash_command(name="scan", description="Check a link against phishing/malware lists and, if enabled, a urlscan.io live scan")
     async def scan(
         self,
         ctx: discord.ApplicationContext,
@@ -134,7 +134,13 @@ class ScanCog(commands.Cog):
             slow_names = {s.name for s in self.slow}
             for report in reports.values():
                 if any(r.scanner in slow_names for r in report.results):
-                    report.results = [r for r in report.results if r.scanner not in slow_names]
+                    # Keep a malicious live verdict (shortened) so the headline can't turn green.
+                    report.results = [
+                        ScanResult(r.scanner, r.url, r.verdict, r.threats, "Flagged by the live scan.", r.report_url)
+                        if r.scanner in slow_names and r.verdict is Verdict.MALICIOUS else r
+                        for r in report.results
+                        if r.scanner not in slow_names or r.verdict is Verdict.MALICIOUS
+                    ]
                     report.errors.append("Couldn't show the live scan result. Please try again.")
             try:
                 await message.edit(embeds=self._embeds(reports))

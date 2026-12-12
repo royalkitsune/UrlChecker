@@ -202,13 +202,12 @@ class UrlscanScanner(HttpScanner):
         Only a flagged result is reused. A "clean" result can't be trusted later: someone can
         get a page scanned while it looks harmless (through this bot or on the website), then
         swap in a phishing page. So clean links always get a fresh scan, and reuse saves quota
-        and time on links that are already known to be bad. Any problem here just means a
+        and time on links that are already known to be bad. Reuse costs no scan quota, so it
+        works even when the daily scan budget is used up. Any problem here just means a
         fresh scan, so it never blocks the user.
         """
         if self.reuse_hours <= 0 or self._clock() < self._paused_until:
             return None
-        if self.budget is not None and not self.budget.available():
-            return None  # no scan would follow anyway, so don't spend search quota
         minutes = max(1, round(self.reuse_hours * 60))
         escaped = url.replace("\\", "\\\\").replace('"', '\\"')
         query = f'task.url.keyword:"{escaped}" AND date:>now-{minutes}m'
@@ -292,7 +291,11 @@ class UrlscanScanner(HttpScanner):
             try:
                 async with session.get(RESULT_ENDPOINT.format(uuid=uuid), headers=self._headers) as resp:
                     if resp.status == 200:
-                        return parse_result(url, uuid, await resp.json())
+                        try:
+                            data = await resp.json()
+                        except (aiohttp.ContentTypeError, ValueError) as exc:
+                            raise ScanError("urlscan.io sent an unexpected reply. Try again later.") from exc
+                        return parse_result(url, uuid, data)
                     if resp.status == 410:
                         raise ScanError("The scan was removed.")
                     if resp.status >= 500:  # a passing server hiccup: the scan still exists

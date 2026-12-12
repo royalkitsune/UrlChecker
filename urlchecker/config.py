@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 from .scanners.urlscan import VISIBILITIES as URLSCAN_VISIBILITIES
 
 
+MIN_URLSCAN_TIMEOUT = 15.0
+
+
 class ConfigError(RuntimeError):
     """Raised when a required setting is missing or invalid."""
 
@@ -37,6 +40,11 @@ def _required(name: str) -> str:
     return value
 
 
+def _timeout() -> float:
+    value = _number("URLSCAN_TIMEOUT_SECONDS", 90.0)
+    if value < MIN_URLSCAN_TIMEOUT:
+        raise ConfigError(f"URLSCAN_TIMEOUT_SECONDS must be at least {MIN_URLSCAN_TIMEOUT:g}.")
+    return value
 def _number(name: str, default: float, cast=float):
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -72,6 +80,6 @@ def load_settings() -> Settings:
         urlscan_visibility=visibility,
         urlscan_daily_limit=_number("URLSCAN_DAILY_LIMIT", 500, int),
         urlscan_cache_seconds=_number("URLSCAN_CACHE_SECONDS", 3600.0),
-        urlscan_timeout_seconds=_number("URLSCAN_TIMEOUT_SECONDS", 90.0),
+        urlscan_timeout_seconds=_timeout(),
         urlscan_reuse_hours=_number("URLSCAN_REUSE_HOURS", 24.0),
     )
