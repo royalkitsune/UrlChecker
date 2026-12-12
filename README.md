@@ -93,6 +93,20 @@ Layout:
 - `urlchecker/scanners/`: one module per scanning backend, all implementing `Scanner` from `base.py`; `cache.py` wraps any backend with a short result cache
 - `urlchecker/cooldown.py`, `url_utils.py`, `embeds.py`, `config.py`: helpers
 
+### CI/CD
+
+`.github/workflows/ci-cd.yml` runs on every pull request and every push to `main`:
+
+- **Tests** (`pytest`) on Python 3.14, the same version as the server
+- **Dependency scan** (`pip-audit`) for known vulnerabilities in `requirements.txt`
+- **Secret scan** (`gitleaks`) over the whole git history
+
+When all three pass on `main`, the **deploy** job SSHes into the server with a key that can only run
+`deploy/deploy.sh`. That script switches the server's checkout to the latest `main`, updates the
+packages and restarts the `urlchecker` systemd service. It needs three repository secrets:
+`DEPLOY_HOST` (server IP), `DEPLOY_SSH_KEY` (the CI deploy private key) and `DEPLOY_KNOWN_HOSTS`
+(the server's SSH host key line).
+
 ### Adding another scanner
 
 Create `urlchecker/scanners/<name>.py` with a class that subclasses `Scanner` and returns a `ScanResult`
