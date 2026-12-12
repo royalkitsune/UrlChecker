@@ -1,0 +1,99 @@
+"""Google Safe Browsing Lookup API (v4 threatMatches:find).
+
+Safe Browsing only reports URLs that are on Google's lists of known phishing,
+malware and unwanted-software sites. A "safe" result means "not on a list",
+not "verified safe". The free API is for non-commercial use only.
+"""
+
+from __future__ import annotations
+
+import aiohttp
+
+from .base import ScanError, ScanResult, Scanner, Verdict
+
+ENDPOINT = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
+
+THREAT_TYPES = [
+    "MALWARE",
+    "SOCIAL_ENGINEERING",
+    "UNWANTED_SOFTWARE",
+    "POTENTIALLY_HARMFUL_APPLICATION",
+]
+
+THREAT_LABELS = {
+    "MALWARE": "Malware",
+    "SOCIAL_ENGINEERING": "Phishing / deceptive site",
+    "UNWANTED_SOFTWARE": "Unwanted software",
+    "POTENTIALLY_HARMFUL_APPLICATION": "Potentially harmful app",
+}
+
+
+def build_request(url: str) -> dict:
+    return {
+        "client": {"clientId": "urlchecker-discord-bot", "clientVersion": "1.0.0"},
+        "threatInfo": {
+            "threatTypes": THREAT_TYPES,
+            "platformTypes": ["ANY_PLATFORM"],
+            "threatEntryTypes": ["URL"],
+            "threatEntries": [{"url": url}],
+        },
+    }
+
+
+def parse_response(url: str, payload: dict) -> ScanResult:
+    matches = payload.get("matches") or []
+    if not matches:
+        return ScanResult(
+            scanner=SafeBrowsingScanner.name,
+            url=url,
+            verdict=Verdict.SAFE,
+            details="Not on Google's lists of known dangerous sites.",
+        )
+    threats = sorted({THREAT_LABELS.get(m.get("threatType"), m.get("threatType", "Unknown")) for m in matches})
+    return ScanResult(
+        scanner=SafeBrowsingScanner.name,
+        url=url,
+        verdict=Verdict.MALICIOUS,
+        threats=threats,
+        details="Google flags this site as dangerous.",
+    )
+
+
+class SafeBrowsingScanner(Scanner):
+    name = "Google Safe Browsing"
+
+    def __init__(self, api_key: str, session: aiohttp.ClientSession | None = None, timeout: float = 10.0):
+        self._api_key = api_key
+        self._session = session
+        self._owns_session = session is None
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(timeout=self._timeout)
+            self._owns_session = True
+        return self._session
+
+    async def scan(self, url: str) -> ScanResult:
+        session = await self._get_session()
+        try:
+            async with session.post(
+                ENDPOINT,
+                # Header rather than ?key= so the key never appears in URLs or error logs.
+                headers={"X-Goog-Api-Key": self._api_key},
+                json=build_request(url),
+                timeout=self._timeout,
+            ) as resp:
+                if resp.status == 200:
+                    return parse_response(url, await resp.json())
+                if resp.status == 429:
+                    raise ScanError("Safe Browsing's daily quota is used up. Try again later.")
+                if resp.status in (400, 403):
+                    raise ScanError("Safe Browsing rejected the request. Check that the API key is valid and the API is enabled.")
+                raise ScanError(f"Safe Browsing returned an error (HTTP {resp.status}). Try again later.")
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise ScanError("Couldn't reach Google Safe Browsing. Try again in a moment.") from exc
+
+    async def close(self) -> None:
+        if self._owns_session and self._session is not None and not self._session.closed:
+            await self._session.close()

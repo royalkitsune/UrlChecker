@@ -1,51 +1,93 @@
-<div id="top"></div>
+# UrlChecker
 
-<br />
-<div align="center">
-  <a href="https://github.com/dev-logger/ProjectDH">
-  </a>
+A small Discord bot that lets your friends check whether a link is dangerous before they click it.
 
-<h3 align="center">Bot Starter Template</h3>
+```
+/scan url:example.com
+```
 
-  <p align="center">
-    A bot starter template to use for starters.
-    <br />
-    <br />
-    <br />
-    <a href="https://github.com/dev-logger/Bot-Starter-Template/issues">Report Bug</a>
-  </p>
-</div>
+The bot replies with an embed: green if the link isn't on any known threat list, red (with the threat
+types) if it is. Links in the reply are defanged (`hxxp://example[.]com`) so nobody clicks a bad one by accident.
+Add `private:True` to show the result only to yourself.
 
-## Getting Started
+**What it checks today:** [Google Safe Browsing](https://developers.google.com/safe-browsing), Google's lists
+of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
+phishing page that Google hasn't seen yet will come back clean. A live page scan (urlscan.io) is planned as a
+second backend.
 
-Steps on how to use this starter template
+## Setup
 
-### Installation
+Requires Python 3.10 or newer.
 
-1. Installing 
-   ```
-   pip install -r requirements.txt
-   ```
-2. Write you're bot credentials
-   ```json
-   {
-    "token": "token",
-    "prefix": "prefix"
-    }
-   ```
-4. Run you're bot.
-   ```
-   python main.py
-   ```
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env               # Windows: copy .env.example .env
+```
 
-See the [open issues](https://github.com/dev-logger/Bot-Starter-Template/issues) for a full list of proposed features (and known issues).
+Fill in `.env` (it's gitignored, so your keys never get committed), then run:
 
-### TODO
+```bash
+python bot.py
+```
 
-TODO:
- 
-1. bot.change_presence()
-2. more commands
+### 1. Create the Discord bot
 
+1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) and click **New Application**.
+2. Open **Bot**, click **Reset Token**, and put the token in `.env` as `DISCORD_TOKEN`.
+   No privileged intents are needed, so leave those switches off.
+3. Open **OAuth2 > URL Generator**, tick the `bot` and `applications.commands` scopes, and under bot permissions
+   tick **Send Messages** and **Embed Links**. Open the generated URL to invite the bot to your server.
+4. Optional, for testing: put your server's ID in `DISCORD_GUILD_IDS` so `/scan` appears instantly.
+   (Turn on Developer Mode in Discord, then right-click the server and choose **Copy Server ID**.)
+   Without it, the command registers globally and can take up to an hour to appear the first time.
 
+### 2. Get a free Safe Browsing key
 
+The Safe Browsing API has no cost ([usage limits](https://developers.google.com/safe-browsing/v4/usage-limits)).
+
+1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) and create a new project
+   (for example "urlchecker").
+2. Go to **APIs & Services > Library**, search for **Safe Browsing API**, and click **Enable**.
+3. Go to **APIs & Services > Credentials**, click **Create credentials > API key**, and copy the key into
+   `.env` as `SAFE_BROWSING_API_KEY`.
+4. Recommended: click the new key, and under **API restrictions** choose **Restrict key > Safe Browsing API**.
+   If the key ever leaks, it can't be used for anything else.
+
+Your daily quota is shown under **APIs & Services > Safe Browsing API > Quotas**.
+
+**Terms:** the free Safe Browsing API is for non-commercial use only. A bot for your friends is fine; don't
+charge for it. See [Permitted use](https://developers.google.com/safe-browsing/reference/Appropriate.Usage).
+
+### Settings
+
+| Variable | Required | Default | What it does |
+|---|---|---|---|
+| `DISCORD_TOKEN` | yes | | Bot token |
+| `SAFE_BROWSING_API_KEY` | yes | | Google API key |
+| `SCAN_COOLDOWN_SECONDS` | no | `30` | How long each person waits between scans |
+| `DAILY_SCAN_LIMIT` | no | `2000` | Total scans per day across everyone (`0` = no cap) |
+| `DISCORD_GUILD_IDS` | no | | Comma-separated server IDs for instant command registration |
+
+Cooldowns and the daily count live in memory, so they reset when the bot restarts.
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+Layout:
+
+- `bot.py`: entry point, wires settings, scanners and the cog together
+- `urlchecker/cog.py`: the `/scan` command
+- `urlchecker/scanners/`: one module per scanning backend, all implementing `Scanner` from `base.py`
+- `urlchecker/cooldown.py`, `url_utils.py`, `embeds.py`, `config.py`: helpers
+
+### Adding another scanner
+
+Create `urlchecker/scanners/<name>.py` with a class that subclasses `Scanner` and returns a `ScanResult`
+(or raises `ScanError` with a friendly message), then add it to the `scanners` list in `bot.py`. All backends
+run at the same time, and one failing backend doesn't stop the others from reporting.
