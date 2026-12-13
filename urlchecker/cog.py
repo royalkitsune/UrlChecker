@@ -6,12 +6,15 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import discord
 from discord.ext import commands
 
 from .cooldown import RateLimiter
 from .embeds import build_embed, fit_to_message
+from .expand import Expander, Expansion
+from .lookalike import LookalikeReport, check_host
 from .scanners import ScanError, ScanResult, Scanner, Verdict
 from .url_utils import InvalidURL, extract_urls, normalize_url
 
@@ -53,6 +56,7 @@ class ScanCog(commands.Cog):
         scanners: list[Scanner],
         limiter: RateLimiter,
         slow_timeout: float = SLOW_TIMEOUT,
+        expander: Expander | None = None,
     ):
         self.bot = bot
         self.scanners = scanners
@@ -60,6 +64,7 @@ class ScanCog(commands.Cog):
         self.slow = [s for s in scanners if s.slow]
         self.limiter = limiter
         self.slow_timeout = slow_timeout
+        self.expander = expander  # None: short links are scanned as they are
 
     @discord.slash_command(name="scan", description="Check a link against phishing/malware lists and, if enabled, a urlscan.io live scan")
     async def scan(
@@ -98,9 +103,20 @@ class ScanCog(commands.Cog):
         self.limiter.record(ctx.author.id, len(urls))
         await ctx.defer(ephemeral=private)
 
+        # Step 0: follow short links (bit.ly...) so the scanners check where they really go,
+        # and look for addresses imitating well-known sites. Both are local and use no quota.
+        expansions = await asyncio.gather(*(self._expand(u) for u in urls))
+        targets = {u: e.final for u, e in zip(urls, expansions)}
+
         # Step 1: the fast scanners (Safe Browsing) answer in about a second.
-        outcomes = await asyncio.gather(*(run_scanners(self.fast, u) for u in urls))
-        reports = {u: Report(results, errors, fast_error=bool(errors)) for u, (results, errors) in zip(urls, outcomes)}
+        outcomes = await asyncio.gather(*(run_scanners(self.fast, targets[u]) for u in urls))
+        reports = {
+            u: Report(
+                results, errors, fast_error=bool(errors), expansion=e,
+                lookalike=check_host(urlsplit(e.final).hostname),
+            )
+            for u, e, (results, errors) in zip(urls, expansions, outcomes)
+        }
 
         # Step 2: a link a fast scanner flagged is done; only the rest go to the slow,
         # quota-limited scanners, so a known-bad link never spends urlscan quota.
@@ -120,7 +136,7 @@ class ScanCog(commands.Cog):
 
         # Step 3: run the slow scanners, then edit the same message once.
         # Each link gets its own time limit, so one slow site doesn't hide the others' results.
-        slow_outcomes = await asyncio.gather(*(self._run_slow(u) for u in pending))
+        slow_outcomes = await asyncio.gather(*(self._run_slow(targets[u]) for u in pending))
         for url, (results, errors) in zip(pending, slow_outcomes):
             report = reports[url]
             report.pending = False
@@ -150,6 +166,15 @@ class ScanCog(commands.Cog):
             except discord.HTTPException:
                 log.exception("Couldn't replace the scanning placeholder")
 
+    async def _expand(self, url: str) -> Expansion:
+        if self.expander is None:
+            return Expansion(url, url)
+        try:
+            return await self.expander.expand(url)
+        except Exception:  # never let expansion stop the scan
+            log.exception("Expanding %s crashed", url)
+            return Expansion(url, url, problem="something went wrong following it")
+
     async def _run_slow(self, url: str) -> tuple[list[ScanResult], list[str]]:
         try:
             return await asyncio.wait_for(run_scanners(self.slow, url), self.slow_timeout)
@@ -169,6 +194,8 @@ class ScanCog(commands.Cog):
                 # Only when a live scan actually judged the page, not when it was refused or slow.
                 live_scan=not r.fast_error and any(x.scanner in slow_names and x.verdict in answered for x in r.results),
                 incomplete=r.fast_error,
+                expansion=r.expansion,
+                lookalike=r.lookalike,
             )
             for u, r in reports.items()
         ])
@@ -185,6 +212,8 @@ class ScanCog(commands.Cog):
     def cog_unload(self):
         for scanner in self.scanners:
             self.bot.loop.create_task(scanner.close())
+        if self.expander is not None:
+            self.bot.loop.create_task(self.expander.close())
 
 
 @dataclass
@@ -196,3 +225,5 @@ class Report:
     notes: list[tuple[str, str]] = field(default_factory=list)
     pending: bool = False  # waiting for the slow scanners
     fast_error: bool = False  # a fast scanner (Safe Browsing) failed
+    expansion: Expansion | None = None  # where a short link leads
+    lookalike: LookalikeReport | None = None  # signs the address imitates a known site

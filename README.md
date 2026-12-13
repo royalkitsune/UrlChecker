@@ -19,6 +19,19 @@ You can also right-click (or long-press on mobile) any message and pick **Apps >
 of known phishing, malware and unwanted-software sites. That's a list lookup, not a live scan: a brand-new
 phishing page that Google hasn't seen yet will come back clean. If you add a free [urlscan.io](https://urlscan.io) key, links Google doesn't flag also get a live page scan: urlscan.io opens the page in a real browser, and the bot edits its reply with urlscan's verdict and a link to the full report, usually within a minute. Links Google already flags skip the live scan, so they don't use urlscan quota. The bot checks the few most recent urlscan.io scans of the exact same link from the last 24 hours (configurable) and, if one flagged it, reuses that result, which is instant and uses no scan quota. A clean result is never reused, because a page can be swapped for a phishing page after it was scanned.
 
+**Short links:** links from known shorteners (bit.ly, tinyurl.com, t.co and others) are followed first, so the
+scanners check where the link really goes, and the reply shows that destination. To keep the bot's server safe, it
+only ever contacts the shortener services themselves: it reads where they point and stops there, never loading the
+destination page (Safe Browsing and urlscan.io do that from their own servers). It also refuses to connect to
+private or internal network addresses, uses HEAD requests, follows at most 5 redirects and gives up after 10 seconds.
+
+**Lookalike warnings:** the bot also checks the address itself for signs it imitates a well-known site: look-alike
+characters (`paypa1.com`, `stearncommunity.com`, a Cyrillic "а" in `аpple.com`), mixed alphabets in punycode
+(`xn--...`) addresses, one-letter misspellings (`dlscord.com`), a real domain used as the start of another
+(`paypal.com.login-check.xyz`), and a brand name joined to other words (`discord-nitro-gift.com`). This runs
+locally with no quota. It's a warning shown alongside the scanner results and never changes the verdict, so a fan
+site with "discord" in its name may get the warning too. The brand list is `BRANDS` in `urlchecker/lookalike.py`.
+
 ## Setup
 
 Requires Python 3.12 or newer (3.13 or 3.14 recommended). Python 3.10 reached end of life in October 2026.

@@ -10,6 +10,7 @@ import discord
 from urlchecker.cog import ScanCog
 from urlchecker.config import ConfigError, load_settings
 from urlchecker.cooldown import DailyCounter, RateLimiter
+from urlchecker.expand import Expander
 from urlchecker.scanners import CachedScanner, SafeBrowsingScanner, Scanner, UrlscanScanner
 
 
@@ -44,7 +45,8 @@ def main() -> None:
 
     limiter = RateLimiter(settings.user_cooldown_seconds, settings.daily_scan_limit)
     # Give the live scan its polling time plus a minute for the search, submit and HTTP calls.
-    bot.add_cog(ScanCog(bot, scanners, limiter, slow_timeout=settings.urlscan_timeout_seconds + 60))
+    # Short links are followed (known shortener services only) so the scanners see the real destination.
+    bot.add_cog(ScanCog(bot, scanners, limiter, slow_timeout=settings.urlscan_timeout_seconds + 60, expander=Expander()))
 
     @bot.event
     async def on_ready():

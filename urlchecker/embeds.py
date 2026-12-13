@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import discord
 
+from .expand import Expansion
+from .lookalike import LookalikeReport
 from .scanners import ScanResult, Verdict
 
 COLORS = {
@@ -53,18 +55,32 @@ def build_embed(
     notes: list[tuple[str, str]] = (),
     live_scan: bool = False,
     incomplete: bool = False,
+    expansion: Expansion | None = None,
+    lookalike: LookalikeReport | None = None,
 ) -> discord.Embed:
     """One embed for one link. ``notes`` are extra (name, text) fields that don't
     change the verdict, such as "scanning..." or "skipped". ``incomplete`` means a main
-    scanner failed, so a clean result can't be called safe."""
+    scanner failed, so a clean result can't be called safe.
+
+    ``lookalike`` warnings are shown first but never change the verdict: they're one more
+    thing to weigh, not a judgement (Kit's call)."""
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
     if incomplete and verdict is Verdict.SAFE:
         verdict = Verdict.UNKNOWN
+    description = f"`{defang(url)}`"
+    if expansion is not None and expansion.expanded:
+        description += f"\n↪️ Leads to `{defang(expansion.final)}`"
     embed = discord.Embed(
         title=f"{ICONS[verdict]} {HEADLINES[verdict]}",
-        description=f"`{defang(url)}`",
+        description=description,
         colour=COLORS[verdict],
     )
+    if lookalike is not None and lookalike.warnings:
+        embed.add_field(
+            name="⚠️ Lookalike address",
+            value="\n".join(f"• {w}" for w in lookalike.warnings)[:1024],
+            inline=False,
+        )
     for result in results:
         verdict_line, _, more = result.details.partition("\n")
         lines = [f"{ICONS[result.verdict]} {verdict_line}"]
@@ -74,6 +90,15 @@ def build_embed(
         if result.report_url:
             lines.append(f"[More details]({result.report_url})")
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
+    if expansion is not None and expansion.problem:
+        if expansion.expanded:
+            text = f"Stopped following it: {expansion.problem}. Checked the last address it led to."
+        else:
+            text = f"Couldn't follow it: {expansion.problem}. Checked the short link itself."
+        embed.add_field(name="Short link", value=text[:1024], inline=False)
+    if lookalike is not None:
+        for note in lookalike.notes:
+            embed.add_field(name="Address", value=note[:1024], inline=False)
     for name, text in notes:
         embed.add_field(name=name, value=text[:1024], inline=False)
     for error in errors:

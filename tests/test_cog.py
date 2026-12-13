@@ -355,3 +355,80 @@ def test_hard_cut_keeps_the_report_link():
     fit_to_message(embeds)
     assert sum(len(e) for e in embeds) <= 6000
     assert all(f.value.endswith("\n" + link) for e in embeds for f in e.fields)
+
+
+class FakeExpander:
+    def __init__(self, mapping, problem=None, crash=False):
+        self.mapping = mapping
+        self.problem = problem
+        self.crash = crash
+        self.closed = False
+
+    async def expand(self, url):
+        from urlchecker.expand import Expansion
+        if self.crash:
+            raise RuntimeError("boom")
+        final = self.mapping.get(url, url)
+        return Expansion(url, final, [final] if final != url else [], self.problem)
+
+    async def close(self):
+        self.closed = True
+
+
+async def test_short_link_is_scanned_at_its_destination():
+    fast, slow = Clean(), Live()
+    expander = FakeExpander({"https://bit.ly/abc": "https://phish.example/login"})
+    cog = ScanCog(discord.Bot(), [fast, slow], RateLimiter(0, 100), expander=expander)
+    ctx = EditableCtx()
+    await call(cog, ctx, "https://bit.ly/abc")
+    assert fast.calls == ["https://phish.example/login"] and slow.calls == ["https://phish.example/login"]
+    embed = ctx.edits[-1]["embeds"][0]
+    assert "hxxps://bit[.]ly/abc" in embed.description
+    assert "Leads to `hxxps://phish[.]example/login`" in embed.description
+
+
+async def test_expansion_problem_is_shown_and_short_link_scanned():
+    fast = Clean()
+    cog = ScanCog(discord.Bot(), [fast], RateLimiter(0, 100), expander=FakeExpander({}, problem="the short link took too long to answer"))
+    ctx = FakeCtx()
+    await call(cog, ctx, "https://bit.ly/abc")
+    embed = ctx.responses[-1][1]["embeds"][0]
+    assert fast.calls == ["https://bit.ly/abc"]
+    assert "Couldn't follow it: the short link took too long" in field(embed, "Short link")
+    assert "Leads to" not in embed.description
+
+
+async def test_expander_crash_does_not_stop_the_scan():
+    fast = Clean()
+    cog = ScanCog(discord.Bot(), [fast], RateLimiter(0, 100), expander=FakeExpander({}, crash=True))
+    ctx = FakeCtx()
+    await call(cog, ctx, "https://bit.ly/abc")
+    assert fast.calls == ["https://bit.ly/abc"]
+    assert "something went wrong" in field(ctx.responses[-1][1]["embeds"][0], "Short link")
+
+
+async def test_lookalike_warning_is_shown_but_does_not_change_the_verdict():
+    fast = Clean()
+    cog = ScanCog(discord.Bot(), [fast], RateLimiter(0, 100))
+    ctx = FakeCtx()
+    await call(cog, ctx, "https://paypa1.com/login")
+    embed = ctx.responses[-1][1]["embeds"][0]
+    assert "No known threats" in embed.title and embed.colour == discord.Colour.green()
+    assert embed.fields[0].name == "⚠️ Lookalike address"
+    assert "Looks like `paypal.com`" in embed.fields[0].value
+
+
+async def test_lookalike_checks_the_destination_of_a_short_link():
+    cog = ScanCog(discord.Bot(), [Clean()], RateLimiter(0, 100), expander=FakeExpander({"https://bit.ly/x": "https://dlscord.com/nitro"}))
+    ctx = FakeCtx()
+    await call(cog, ctx, "https://bit.ly/x")
+    assert "misspelling of `discord.com`" in field(ctx.responses[-1][1]["embeds"][0], "⚠️ Lookalike address")
+
+
+async def test_ordinary_link_has_no_extra_fields():
+    cog = ScanCog(discord.Bot(), [Clean()], RateLimiter(0, 100), expander=FakeExpander({}))
+    ctx = FakeCtx()
+    await call(cog, ctx, "https://example.com/")
+    embed = ctx.responses[-1][1]["embeds"][0]
+    assert [f.name for f in embed.fields] == ["Google Safe Browsing"]
+    assert "Leads to" not in embed.description
