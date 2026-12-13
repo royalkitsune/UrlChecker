@@ -23,14 +23,18 @@ phishing page that Google hasn't seen yet will come back clean. If you add a fre
 scanners check where the link really goes, and the reply shows that destination. To keep the bot's server safe, it
 only ever contacts the shortener services themselves: it reads where they point and stops there, never loading the
 destination page (Safe Browsing and urlscan.io do that from their own servers). It also refuses to connect to
-private or internal network addresses, uses HEAD requests, follows at most 5 redirects and gives up after 10 seconds.
+private or internal network addresses, sends HEAD requests (falling back to GET without reading the page when a
+shortener only redirects on GET), follows at most 5 redirects and gives up after 10 seconds. Safe Browsing checks the
+short link itself as well as its destination, since Google also lists individual short links.
 
 **Lookalike warnings:** the bot also checks the address itself for signs it imitates a well-known site: look-alike
 characters (`paypa1.com`, `stearncommunity.com`, a Cyrillic "а" in `аpple.com`), mixed alphabets in punycode
 (`xn--...`) addresses, one-letter misspellings (`dlscord.com`), a real domain used as the start of another
 (`paypal.com.login-check.xyz`), and a brand name joined to other words (`discord-nitro-gift.com`). This runs
 locally with no quota. It's a warning shown alongside the scanner results and never changes the verdict, so a fan
-site with "discord" in its name may get the warning too. The brand list is `BRANDS` in `urlchecker/lookalike.py`.
+site with "discord" in its name may get the warning too. Brand names that are ordinary words (apple, amazon) only
+count as a separate word, so `pineapple.com` isn't flagged, and sites like `github.io` where anyone can publish are
+checked by the part in front. The brand list is `BRANDS` in `urlchecker/lookalike.py`.
 
 ## Setup
 

@@ -381,7 +381,10 @@ async def test_short_link_is_scanned_at_its_destination():
     cog = ScanCog(discord.Bot(), [fast, slow], RateLimiter(0, 100), expander=expander)
     ctx = EditableCtx()
     await call(cog, ctx, "https://bit.ly/abc")
-    assert fast.calls == ["https://phish.example/login"] and slow.calls == ["https://phish.example/login"]
+    # The destination gets every scanner; the short link itself only the fast list check.
+    assert fast.calls == ["https://phish.example/login", "https://bit.ly/abc"]
+    assert slow.calls == ["https://phish.example/login"]
+    assert [f.name for f in embed_fields(ctx)] == ["Google Safe Browsing", "urlscan.io"]
     embed = ctx.edits[-1]["embeds"][0]
     assert "hxxps://bit[.]ly/abc" in embed.description
     assert "Leads to `hxxps://phish[.]example/login`" in embed.description
@@ -432,3 +435,51 @@ async def test_ordinary_link_has_no_extra_fields():
     embed = ctx.responses[-1][1]["embeds"][0]
     assert [f.name for f in embed.fields] == ["Google Safe Browsing"]
     assert "Leads to" not in embed.description
+
+
+def embed_fields(ctx):
+    return (ctx.edits[-1] if getattr(ctx, "edits", None) else ctx.responses[-1][1])["embeds"][0].fields
+
+
+class ListedShortLink(Clean):
+    async def scan(self, url):
+        self.calls.append(url)
+        verdict = Verdict.MALICIOUS if "bit.ly" in url else Verdict.SAFE
+        return ScanResult(self.name, url, verdict, threats=["Phishing"] if verdict is Verdict.MALICIOUS else [], details="checked")
+
+
+async def test_flagged_short_link_is_reported_even_if_destination_is_clean():
+    fast, slow = ListedShortLink(), Live()
+    expander = FakeExpander({"https://bit.ly/abc": "https://landing.example/"})
+    cog = ScanCog(discord.Bot(), [fast, slow], RateLimiter(0, 100), expander=expander)
+    ctx = EditableCtx()
+    await call(cog, ctx, "https://bit.ly/abc")
+    embed = ctx.responses[-1][1]["embeds"][0]
+    assert "likely dangerous" in embed.title
+    assert "short link itself is on the list" in field(embed, "Google Safe Browsing (short link)")
+    assert slow.calls == [] and ctx.edits == []  # flagged, so no live scan is spent
+
+
+async def test_links_with_the_same_destination_share_scans():
+    fast, slow = Clean(), Live()
+    expander = FakeExpander({"https://bit.ly/a": "https://evil.example/x", "https://tinyurl.com/b": "https://evil.example/x"})
+    cog = ScanCog(discord.Bot(), [fast, slow], RateLimiter(0, 100), expander=expander)
+    ctx = EditableCtx()
+    msg = SimpleNamespace(content="https://bit.ly/a and https://tinyurl.com/b")
+    await cog.scan_message.callback(cog, ctx, msg)
+    assert slow.calls == ["https://evil.example/x"]
+    assert fast.calls.count("https://evil.example/x") == 1
+    assert len(ctx.edits[-1]["embeds"]) == 2
+
+
+def test_long_destination_line_is_cut_with_its_code_span_closed():
+    from urlchecker.embeds import MESSAGE_LIMIT, build_embed, fit_to_message
+    from urlchecker.expand import Expansion
+    short = "https://bit.ly/abc"
+    final = "https://dest.example/" + "p" * 280
+    result = ScanResult("Google Safe Browsing", final, Verdict.SAFE, details="checked\n" + "x" * 900)
+    embeds = fit_to_message([build_embed(short, [result], [], expansion=Expansion(short, final, [final])) for _ in range(5)])
+    assert sum(len(e) for e in embeds) <= MESSAGE_LIMIT
+    first, second = embeds[0].description.split("\n")
+    assert first == "`hxxps://bit[.]ly/abc`"
+    assert second.startswith("↪️ Leads to `hxxps://dest[.]example/") and second.endswith("…`")

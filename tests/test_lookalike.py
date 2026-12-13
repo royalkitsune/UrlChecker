@@ -20,6 +20,13 @@ from urlchecker.lookalike import _within_one_edit, check_host
     ("discord-nitro-gift.com", 'Uses the name "discord"'),       # brand with extra words (Kit's choice)
     ("steamcommunity-trade.ru", 'Uses the name "steamcommunity"'),
     ("paypal-secure-login.com", 'Uses the name "paypal"'),
+    ("apple-id-verify.com", 'Uses the name "apple"'),                  # ordinary-word brand as its own word
+    ("steamcommunity.ru", "`steamcommunity.ru` isn't Steam's site"),   # exact name, wrong TLD
+    ("paypal.login-check.xyz", "really belongs to `login-check.xyz`"),  # exact name as a subdomain
+    ("discord.gift-claim.ru", "really belongs to `gift-claim.ru`"),
+    ("paypa1-login.github.io", 'Uses the name "paypal"'),              # shared hosting is still checked
+    ("xn--pple-43d.github.io", "Looks like `apple.com`"),
+    ("discord-nitro.googleusercontent.com", 'Uses the name "discord"'),
 ])
 def test_flags_imitations(host, expected):
     report = check_host(host)
@@ -31,6 +38,9 @@ def test_flags_imitations(host, expected):
     "paypal.com", "www.paypal.com", "discord.com", "cdn.discordapp.com", "discord.gg", "steamcommunity.com",
     "store.steampowered.com", "google.de", "youtu.be", "example.com", "apply.com", "finance.yahoo.com",
     "switch.com", "steamdb.info", "x.com.br", "192.168.1.1", "[2001:db8::1]", "", None,
+    "google.com.br", "amazon.com.au", "paypal.com.au", "kit.github.io", "bucket.s3.amazonaws.com",
+    "pineapple.com", "applebees.com", "outlookindia.com", "apple.farm.com", "goggle.com", "telegraf.io",
+    "outlook.office365.com", "コーヒー.jp", "佐々木.jp",
 ])
 def test_leaves_ordinary_hosts_alone(host):
     assert not check_host(host).suspicious

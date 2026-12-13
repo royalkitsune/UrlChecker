@@ -110,6 +110,14 @@ def build_embed(
 MESSAGE_LIMIT = 6000  # Discord's limit on the total text of all embeds in one message
 
 
+def _shorten_line(line: str, limit: int) -> str:
+    if len(line) <= limit:
+        return line
+    if line.endswith("`"):
+        return line[: limit - 2] + "…`"
+    return line[: limit - 1] + "…"
+
+
 def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
     """Shorten fields until all embeds fit in one Discord message.
 
@@ -126,10 +134,12 @@ def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
                     value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])
                     embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
     # Descriptions hold the defanged URL; shorten them before cutting field text.
+    # Each line (the link, and "Leads to" for a short link) is cut on its own, keeping its code span closed.
     if sum(len(e) for e in embeds) > MESSAGE_LIMIT:
         for embed in embeds:
             if embed.description and len(embed.description) > 300:
-                embed.description = embed.description[:299] + "…"
+                lines = embed.description.split("\n")
+                embed.description = "\n".join(_shorten_line(line, 300 // len(lines)) for line in lines)
     # Still too long (several very long URLs): cut the longest fields' text until it fits.
     over = sum(len(e) for e in embeds) - MESSAGE_LIMIT
     fields = sorted(
