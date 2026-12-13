@@ -27,6 +27,8 @@ from urlchecker.lookalike import _within_one_edit, check_host
     ("paypa1-login.github.io", 'Uses the name "paypal"'),              # shared hosting is still checked
     ("xn--pple-43d.github.io", "Looks like `apple.com`"),
     ("discord-nitro.googleusercontent.com", 'Uses the name "discord"'),
+    ("paypal.github.io", "`paypal.github.io` isn't PayPal's site"),     # country-site exemption needs a country domain
+    ("paypal.xyz", "`paypal.xyz` isn't PayPal's site"),
 ])
 def test_flags_imitations(host, expected):
     report = check_host(host)
@@ -40,7 +42,9 @@ def test_flags_imitations(host, expected):
     "switch.com", "steamdb.info", "x.com.br", "192.168.1.1", "[2001:db8::1]", "", None,
     "google.com.br", "amazon.com.au", "paypal.com.au", "kit.github.io", "bucket.s3.amazonaws.com",
     "pineapple.com", "applebees.com", "outlookindia.com", "apple.farm.com", "goggle.com", "telegraf.io",
-    "outlook.office365.com", "コーヒー.jp", "佐々木.jp",
+    "outlook.office365.com", "コーヒー.jp", "佐々木.jp", "cloud.digitalocean.com", "cloud.oracle.com",
+    "fonts.googleapis.com", "www.google-analytics.com", "www.youtube-nocookie.com", "connect.facebook.net",
+    "scontent.cdninstagram.com", "github.githubassets.com", "open.spotifycdn.com", "nintendo.co.jp",
 ])
 def test_leaves_ordinary_hosts_alone(host):
     assert not check_host(host).suspicious
@@ -59,8 +63,9 @@ def test_japanese_mix_is_allowed_but_latin_cyrillic_is_not():
     assert any("mixes letters from different alphabets (Cyrillic and Latin)" in w for w in report.warnings)
 
 
-def test_at_most_three_warnings():
-    assert len(check_host("xn--pple-43d.paypa1.dlscord.com").warnings) <= 3
+def test_at_most_three_warnings_and_mixed_alphabets_kept():
+    warnings = check_host("xn--pple-43d.paypa1.dlscord.com").warnings
+    assert len(warnings) == 3 and "mixes letters from different alphabets" in warnings[0]
 
 
 def test_within_one_edit():

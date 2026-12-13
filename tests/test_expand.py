@@ -174,3 +174,15 @@ async def test_blocked_address_is_reported_not_raised():
     result = await exp.expand("http://short.example/x")
     await exp.close()
     assert "no public address" in result.problem and not result.expanded
+
+
+async def test_long_destination_and_spaces():
+    routes = {"/long": (301, "https://dest.example/?q=" + "a" * 3000), "/space": (301, "https://dest.example/a b")}
+    app, _ = redirect_app(routes)
+    async with serve(app) as base:
+        exp = local_expander(port_of(base))
+        long_result = await exp.expand(f"{base}/long")
+        space_result = await exp.expand(f"{base}/space")
+        await exp.close()
+    assert "too long to check" in long_result.problem
+    assert space_result.final == "https://dest.example/a%20b" and space_result.problem is None

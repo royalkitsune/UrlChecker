@@ -45,28 +45,31 @@ BRANDS: tuple[Brand, ...] = (
     Brand("Blizzard", ("blizzard.com", "battle.net"), labels=("blizzard",)),
     Brand("PlayStation", ("playstation.com", "playstation.net", "sony.com"), labels=("playstation",)),
     Brand("Xbox", ("xbox.com", "xboxlive.com"), labels=("xbox",)),
-    Brand("Nintendo", ("nintendo.com", "nintendo.net")),
+    Brand("Nintendo", ("nintendo.com", "nintendo.net"), country_sites=True),
     Brand("Twitch", ("twitch.tv", "twitchcdn.net"), labels=("twitch",), typos=False),  # "switch"
-    Brand("YouTube", ("youtube.com", "youtu.be"), labels=("youtube",)),
-    Brand("Google", ("google.com", "gmail.com", "goo.gl", "g.co"), labels=("google", "gmail"),
+    Brand("YouTube", ("youtube.com", "youtu.be", "youtube-nocookie.com", "ytimg.com"), labels=("youtube",)),
+    Brand("Google", ("google.com", "gmail.com", "goo.gl", "g.co", "googleapis.com", "gstatic.com", "google-analytics.com",
+                     "googletagmanager.com", "googlevideo.com", "googlesyndication.com", "googleadservices.com"),
+          labels=("google", "gmail"),
           not_typos=("goggle",), country_sites=True),
     Brand("Microsoft", ("microsoft.com", "live.com", "outlook.com", "office.com", "office365.com",
                         "microsoftonline.com", "xbox.com"), labels=("microsoft", "microsoftonline")),
-    Brand("Apple", ("apple.com", "icloud.com", "me.com"), labels=("apple", "icloud"), country_sites=True, common_word=True),
+    Brand("Apple", ("apple.com", "icloud.com", "me.com"), labels=("apple", "icloud"),
+          not_typos=("cloud",), country_sites=True, common_word=True),
     Brand("Amazon", ("amazon.com", "amazon.co.uk", "amazon.de", "amzn.to", "a.co"), labels=("amazon",),
           country_sites=True, common_word=True),
     Brand("PayPal", ("paypal.com", "paypal.me", "paypalobjects.com"), labels=("paypal",), country_sites=True),
     Brand("Netflix", ("netflix.com",)),
-    Brand("Spotify", ("spotify.com",)),
-    Brand("Facebook", ("facebook.com", "fb.com", "fb.me", "meta.com"), labels=("facebook",)),
-    Brand("Instagram", ("instagram.com",)),
+    Brand("Spotify", ("spotify.com", "spotifycdn.com", "scdn.co")),
+    Brand("Facebook", ("facebook.com", "facebook.net", "fbcdn.net", "fb.com", "fb.me", "meta.com"), labels=("facebook",)),
+    Brand("Instagram", ("instagram.com", "cdninstagram.com")),
     Brand("WhatsApp", ("whatsapp.com", "whatsapp.net", "wa.me"), labels=("whatsapp",)),
     Brand("Twitter / X", ("twitter.com", "x.com", "t.co"), labels=("twitter",)),
     Brand("Telegram", ("telegram.org", "t.me", "telegram.me"), labels=("telegram",), not_typos=("telegraf",)),
     Brand("TikTok", ("tiktok.com",)),
     Brand("Snapchat", ("snapchat.com",)),
     Brand("Reddit", ("reddit.com", "redd.it")),
-    Brand("GitHub", ("github.com",)),
+    Brand("GitHub", ("github.com", "githubassets.com", "githubstatus.com")),
     Brand("Dropbox", ("dropbox.com",)),
     Brand("LinkedIn", ("linkedin.com", "lnkd.in"), labels=("linkedin",)),
     Brand("Coinbase", ("coinbase.com",)),
@@ -80,7 +83,7 @@ BRANDS: tuple[Brand, ...] = (
 SHARED_HOSTING = (
     "github.io", "githubusercontent.com", "googleusercontent.com", "firebaseapp.com", "web.app",
     "appspot.com", "blogspot.com", "sites.google.com", "amazonaws.com", "cloudfront.net",
-    "azurewebsites.net", "sharepoint.com", "onmicrosoft.com", "pages.dev", "workers.dev",
+    "azurewebsites.net", "core.windows.net", "sharepoint.com", "onmicrosoft.com", "pages.dev", "workers.dev",
     "vercel.app", "netlify.app", "herokuapp.com", "glitch.me", "replit.app", "repl.co",
 )
 
@@ -189,11 +192,14 @@ def _split_owner(labels: list[str]) -> tuple[list[str], str]:
     return labels[: len(labels) - len(owner.split(".")) + 1], owner
 
 
-def _brand_warning(brand: Brand, text: str, skeletons: set[str], registrable: bool, owner: str) -> str | None:
+def _brand_warning(
+    brand: Brand, text: str, skeletons: set[str], registrable: bool, owner: str, country: bool = False,
+) -> str | None:
     """Why ``text`` (one part of a host name) imitates ``brand``, or None. The closest kind of
     match wins, checked across all the brand's names: the exact name on someone else's site,
     look-alike characters, a typo, then the name joined to other words.
-    ``registrable`` means ``text`` is the site's own name (the "paypal" of paypal.co.uk)."""
+    ``registrable`` means ``text`` is the site's own name (the "paypal" of paypal.co.uk), and
+    ``country`` that it sits on a country domain (.de, .com.br), where brands run real sites."""
     names = brand.names()
 
     def real(name: str) -> str:
@@ -201,8 +207,8 @@ def _brand_warning(brand: Brand, text: str, skeletons: set[str], registrable: bo
 
     if text in names:
         if registrable:
-            if brand.country_sites:
-                return None  # google.com.br, amazon.fr: real country sites
+            if brand.country_sites and country:
+                return None  # google.com.br, amazon.fr: real country sites (not paypal.xyz)
             return f"Uses the name \"{text}\", but `{owner}` isn't {brand.name}'s site (`{real(text)}`)."
         if brand.common_word or not FLAG_BRAND_WITH_EXTRA_WORDS:
             return None
@@ -251,12 +257,14 @@ def check_host(host: str | None) -> LookalikeReport:
     # Compare every part in front of the suffix (.com, .co.uk, .github.io...).
     checked, owner = _split_owner(labels)
     checked_shown = shown[: len(checked)]
+    shared = any(owner.endswith("." + suffix) for suffix in SHARED_HOSTING)
+    country = not shared and len(labels[-1]) == 2
     for i, text in enumerate(checked_shown):
         skeletons = _skeletons(text)
         registrable = i == len(checked_shown) - 1
         for brand in BRANDS:
             if brand.name not in flagged:
-                warning = _brand_warning(brand, text, skeletons, registrable, owner)
+                warning = _brand_warning(brand, text, skeletons, registrable, owner, country)
                 if warning:
                     report.warnings.append(warning)
                     flagged.add(brand.name)
@@ -276,7 +284,8 @@ def check_host(host: str | None) -> LookalikeReport:
                 flagged.add(brand.name)
                 break
 
-    # Look-alike letters even when no brand matched.
+    # Look-alike letters, even when no brand matched. These go first so the cap below never drops them.
+    brand_warnings, report.warnings = report.warnings, []
     for text in checked_shown:
         scripts = _scripts(text)
         if len(scripts) > 1 and not any(scripts <= allowed for allowed in ALLOWED_MIXES):
@@ -291,5 +300,5 @@ def check_host(host: str | None) -> LookalikeReport:
             reading = sorted(_skeletons(text))[0]
             report.warnings.append(f"`{text}` is written in {'/'.join(s.title() for s in scripts)} letters that look like \"{reading}\".")
 
-    report.warnings = list(dict.fromkeys(report.warnings))[:3]
+    report.warnings = list(dict.fromkeys(report.warnings + brand_warnings))[:3]
     return report

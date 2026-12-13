@@ -24,7 +24,7 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
-from .url_utils import InvalidURL, normalize_url
+from .url_utils import MAX_URL_LENGTH, InvalidURL, normalize_url
 
 log = logging.getLogger(__name__)
 
@@ -173,10 +173,14 @@ class Expander:
             location = await self._location(current)
             if location is None:
                 return  # no redirect: this is where the link ends
+            target = urljoin(current, location.strip()).replace(" ", "%20")
             try:
-                nxt = normalize_url(urljoin(current, location))
+                nxt = normalize_url(target)
             except InvalidURL:
-                result.problem = "the short link points to something that isn't a web address"
+                if len(target) > MAX_URL_LENGTH:
+                    result.problem = "the address it leads to is too long to check"
+                else:
+                    result.problem = "the short link points to something that isn't a web address"
                 return
             if nxt == current or nxt in result.hops:
                 result.problem = "the short link redirects in a loop"
@@ -195,7 +199,7 @@ class Expander:
             # GET never reads the body: the response is closed as soon as headers arrive.
             async with session.request(method, url, allow_redirects=False) as resp:
                 if resp.status in REDIRECTS and resp.headers.get("Location"):
-                    return resp.headers["Location"][:4096]
+                    return resp.headers["Location"][: MAX_URL_LENGTH + 1]  # anything longer is refused anyway
         return None
 
     async def close(self) -> None:
