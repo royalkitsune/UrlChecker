@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import discord
 
+from .expand import Expansion
+from .lookalike import LookalikeReport
 from .scanners import ScanResult, Verdict
 
 COLORS = {
@@ -14,6 +16,8 @@ COLORS = {
 
 ICONS = {Verdict.SAFE: "✅", Verdict.MALICIOUS: "⛔", Verdict.UNKNOWN: "❔"}
 
+
+LOOKALIKE_FIELD = "⚠️ Lookalike address"
 
 MAX_SHOWN_URL = 300  # keeps the embed well under Discord's size limits
 
@@ -53,18 +57,32 @@ def build_embed(
     notes: list[tuple[str, str]] = (),
     live_scan: bool = False,
     incomplete: bool = False,
+    expansion: Expansion | None = None,
+    lookalike: LookalikeReport | None = None,
 ) -> discord.Embed:
     """One embed for one link. ``notes`` are extra (name, text) fields that don't
     change the verdict, such as "scanning..." or "skipped". ``incomplete`` means a main
-    scanner failed, so a clean result can't be called safe."""
+    scanner failed, so a clean result can't be called safe.
+
+    ``lookalike`` warnings are shown first but never change the verdict: they're one more
+    thing to weigh, not a judgement (Kit's call)."""
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
     if incomplete and verdict is Verdict.SAFE:
         verdict = Verdict.UNKNOWN
+    description = f"`{defang(url)}`"
+    if expansion is not None and expansion.expanded:
+        description += f"\n↪️ Leads to `{defang(expansion.final)}`"
     embed = discord.Embed(
         title=f"{ICONS[verdict]} {HEADLINES[verdict]}",
-        description=f"`{defang(url)}`",
+        description=description,
         colour=COLORS[verdict],
     )
+    if lookalike is not None and lookalike.warnings:
+        embed.add_field(
+            name=LOOKALIKE_FIELD,
+            value="\n".join(f"• {w}" for w in lookalike.warnings)[:1024],
+            inline=False,
+        )
     for result in results:
         verdict_line, _, more = result.details.partition("\n")
         lines = [f"{ICONS[result.verdict]} {verdict_line}"]
@@ -74,6 +92,15 @@ def build_embed(
         if result.report_url:
             lines.append(f"[More details]({result.report_url})")
         embed.add_field(name=result.scanner, value="\n".join(lines)[:1024], inline=False)
+    if expansion is not None and expansion.problem:
+        if expansion.expanded:
+            text = f"Stopped following it: {expansion.problem}. Checked the last address it led to."
+        else:
+            text = f"Couldn't follow it: {expansion.problem}. Checked the short link itself."
+        embed.add_field(name="Short link", value=text[:1024], inline=False)
+    if lookalike is not None:
+        for note in lookalike.notes:
+            embed.add_field(name="Address", value=note[:1024], inline=False)
     for name, text in notes:
         embed.add_field(name=name, value=text[:1024], inline=False)
     for error in errors:
@@ -83,6 +110,14 @@ def build_embed(
 
 
 MESSAGE_LIMIT = 6000  # Discord's limit on the total text of all embeds in one message
+
+
+def _shorten_line(line: str, limit: int) -> str:
+    if len(line) <= limit:
+        return line
+    if line.endswith("`"):
+        return line[: limit - 2] + "…`"
+    return line[: limit - 1] + "…"
 
 
 def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
@@ -96,15 +131,19 @@ def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
             break
         for embed in embeds:
             for i, f in enumerate(embed.fields):
+                if f.name == LOOKALIKE_FIELD:
+                    continue  # a short list of equal warnings, not "verdict, details, link"
                 lines = f.value.split("\n")
                 if len(lines) > 2 + keep:
                     value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])
                     embed.set_field_at(i, name=f.name, value=value, inline=f.inline)
     # Descriptions hold the defanged URL; shorten them before cutting field text.
+    # Each line (the link, and "Leads to" for a short link) is cut on its own, keeping its code span closed.
     if sum(len(e) for e in embeds) > MESSAGE_LIMIT:
         for embed in embeds:
             if embed.description and len(embed.description) > 300:
-                embed.description = embed.description[:299] + "…"
+                lines = embed.description.split("\n")
+                embed.description = "\n".join(_shorten_line(line, 300 // len(lines)) for line in lines)
     # Still too long (several very long URLs): cut the longest fields' text until it fits.
     over = sum(len(e) for e in embeds) - MESSAGE_LIMIT
     fields = sorted(
