@@ -17,6 +17,8 @@ COLORS = {
 ICONS = {Verdict.SAFE: "✅", Verdict.MALICIOUS: "⛔", Verdict.UNKNOWN: "❔"}
 
 
+LOOKALIKE_FIELD = "⚠️ Lookalike address"
+
 MAX_SHOWN_URL = 300  # keeps the embed well under Discord's size limits
 
 
@@ -77,7 +79,7 @@ def build_embed(
     )
     if lookalike is not None and lookalike.warnings:
         embed.add_field(
-            name="⚠️ Lookalike address",
+            name=LOOKALIKE_FIELD,
             value="\n".join(f"• {w}" for w in lookalike.warnings)[:1024],
             inline=False,
         )
@@ -129,6 +131,8 @@ def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
             break
         for embed in embeds:
             for i, f in enumerate(embed.fields):
+                if f.name == LOOKALIKE_FIELD:
+                    continue  # a short list of equal warnings, not "verdict, details, link"
                 lines = f.value.split("\n")
                 if len(lines) > 2 + keep:
                     value = "\n".join([lines[0], *lines[1:1 + keep], lines[-1]])

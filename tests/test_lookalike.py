@@ -29,6 +29,12 @@ from urlchecker.lookalike import _within_one_edit, check_host
     ("discord-nitro.googleusercontent.com", 'Uses the name "discord"'),
     ("paypal.github.io", "`paypal.github.io` isn't PayPal's site"),     # country-site exemption needs a country domain
     ("paypal.xyz", "`paypal.xyz` isn't PayPal's site"),
+    ("paypal.io", "`paypal.io` isn't PayPal's site"),                  # .io isn't a country site
+    ("google.co", "`google.co` isn't Google's site"),
+    ("gmail.com.br", "isn't Google's site"),                            # gmail has no country sites
+    ("icloud.com.ru", "isn't Apple's site"),
+    ("findmyicloud.com", 'Uses the name "icloud"'),                     # icloud isn't an ordinary word
+    ("discord.me.uk", "`discord.me.uk` isn't Discord's site"),         # me.uk is a suffix, not the owner
 ])
 def test_flags_imitations(host, expected):
     report = check_host(host)
@@ -45,6 +51,8 @@ def test_flags_imitations(host, expected):
     "outlook.office365.com", "コーヒー.jp", "佐々木.jp", "cloud.digitalocean.com", "cloud.oracle.com",
     "fonts.googleapis.com", "www.google-analytics.com", "www.youtube-nocookie.com", "connect.facebook.net",
     "scontent.cdninstagram.com", "github.githubassets.com", "open.spotifycdn.com", "nintendo.co.jp",
+    "opensearch.org", "fxtwitter.com", "vxtiktok.com", "redditch.gov.uk", "twister.com", "discard.com",
+    "steamcommunity-a.akamaihd.net", "ｄiscord.com",
 ])
 def test_leaves_ordinary_hosts_alone(host):
     assert not check_host(host).suspicious

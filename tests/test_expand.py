@@ -98,8 +98,9 @@ async def test_loop_is_detected():
     assert "loop" in result.problem
 
 
-async def test_non_web_location():
-    routes = {"/s": (301, "javascript:alert(1)")}
+@pytest.mark.parametrize("location", ["javascript:alert(1)", "mailto:support@bank-help.example", "ftp://files.example/x"])
+async def test_non_web_location(location):
+    routes = {"/s": (301, location)}
     app, _ = redirect_app(routes)
     async with serve(app) as base:
         exp = local_expander(port_of(base))

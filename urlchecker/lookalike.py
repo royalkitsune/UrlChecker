@@ -25,8 +25,8 @@ class Brand:
     labels: tuple[str, ...] = ()      # names to compare against; defaults to each domain's first part
     typos: bool = True                # also flag one-letter typos (off where a real word is one letter away)
     not_typos: tuple[str, ...] = ()   # real words one letter away that aren't typos (goggle)
-    country_sites: bool = False       # has sites like google.com.br / amazon.de, so the exact name there is fine
-    common_word: bool = False         # an ordinary word (apple): only flag it as a separate word or exact name
+    country_sites: tuple[str, ...] = ()  # names with real country sites (google.com.br), fine on a country domain
+    common_words: tuple[str, ...] = ()   # names that are ordinary words (apple): only flagged as a separate word
 
     def names(self) -> tuple[str, ...]:
         return self.labels or tuple(dict.fromkeys(d.split(".")[0] for d in self.domains))
@@ -35,8 +35,9 @@ class Brand:
 # Sites people get phished for on Discord: accounts, game stores, payments and crypto.
 BRANDS: tuple[Brand, ...] = (
     Brand("Discord", ("discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.gift",
-                      "discord.media", "discordstatus.com", "discord.new", "dis.gd"), labels=("discord", "discordapp")),
-    Brand("Steam", ("steamcommunity.com", "steampowered.com", "steamstatic.com", "steamgames.com", "steam.tv"),
+                      "discord.media", "discordstatus.com", "discord.new", "dis.gd"), labels=("discord", "discordapp"), not_typos=("discard",)),
+    Brand("Steam", ("steamcommunity.com", "steampowered.com", "steamstatic.com", "steamgames.com", "steam.tv",
+                    "steamcommunity-a.akamaihd.net", "steamuserimages-a.akamaihd.net", "steamcdn-a.akamaihd.net"),
           labels=("steamcommunity", "steampowered")),
     Brand("Epic Games", ("epicgames.com", "unrealengine.com", "fortnite.com"), labels=("epicgames", "fortnite")),
     Brand("Roblox", ("roblox.com", "rbxcdn.com")),
@@ -45,26 +46,26 @@ BRANDS: tuple[Brand, ...] = (
     Brand("Blizzard", ("blizzard.com", "battle.net"), labels=("blizzard",)),
     Brand("PlayStation", ("playstation.com", "playstation.net", "sony.com"), labels=("playstation",)),
     Brand("Xbox", ("xbox.com", "xboxlive.com"), labels=("xbox",)),
-    Brand("Nintendo", ("nintendo.com", "nintendo.net"), country_sites=True),
+    Brand("Nintendo", ("nintendo.com", "nintendo.net"), country_sites=("nintendo",)),
     Brand("Twitch", ("twitch.tv", "twitchcdn.net"), labels=("twitch",), typos=False),  # "switch"
     Brand("YouTube", ("youtube.com", "youtu.be", "youtube-nocookie.com", "ytimg.com"), labels=("youtube",)),
     Brand("Google", ("google.com", "gmail.com", "goo.gl", "g.co", "googleapis.com", "gstatic.com", "google-analytics.com",
                      "googletagmanager.com", "googlevideo.com", "googlesyndication.com", "googleadservices.com"),
           labels=("google", "gmail"),
-          not_typos=("goggle",), country_sites=True),
+          not_typos=("goggle",), country_sites=("google",)),
     Brand("Microsoft", ("microsoft.com", "live.com", "outlook.com", "office.com", "office365.com",
                         "microsoftonline.com", "xbox.com"), labels=("microsoft", "microsoftonline")),
     Brand("Apple", ("apple.com", "icloud.com", "me.com"), labels=("apple", "icloud"),
-          not_typos=("cloud",), country_sites=True, common_word=True),
+          not_typos=("cloud",), country_sites=("apple",), common_words=("apple",)),
     Brand("Amazon", ("amazon.com", "amazon.co.uk", "amazon.de", "amzn.to", "a.co"), labels=("amazon",),
-          country_sites=True, common_word=True),
-    Brand("PayPal", ("paypal.com", "paypal.me", "paypalobjects.com"), labels=("paypal",), country_sites=True),
+          country_sites=("amazon",), common_words=("amazon",)),
+    Brand("PayPal", ("paypal.com", "paypal.me", "paypalobjects.com"), labels=("paypal",), country_sites=("paypal",)),
     Brand("Netflix", ("netflix.com",)),
     Brand("Spotify", ("spotify.com", "spotifycdn.com", "scdn.co")),
     Brand("Facebook", ("facebook.com", "facebook.net", "fbcdn.net", "fb.com", "fb.me", "meta.com"), labels=("facebook",)),
     Brand("Instagram", ("instagram.com", "cdninstagram.com")),
     Brand("WhatsApp", ("whatsapp.com", "whatsapp.net", "wa.me"), labels=("whatsapp",)),
-    Brand("Twitter / X", ("twitter.com", "x.com", "t.co"), labels=("twitter",)),
+    Brand("Twitter / X", ("twitter.com", "x.com", "t.co", "twimg.com"), labels=("twitter",), not_typos=("twister",)),
     Brand("Telegram", ("telegram.org", "t.me", "telegram.me"), labels=("telegram",), not_typos=("telegraf",)),
     Brand("TikTok", ("tiktok.com",)),
     Brand("Snapchat", ("snapchat.com",)),
@@ -85,6 +86,24 @@ SHARED_HOSTING = (
     "appspot.com", "blogspot.com", "sites.google.com", "amazonaws.com", "cloudfront.net",
     "azurewebsites.net", "core.windows.net", "sharepoint.com", "onmicrosoft.com", "pages.dev", "workers.dev",
     "vercel.app", "netlify.app", "herokuapp.com", "glitch.me", "replit.app", "repl.co",
+)
+
+# Real sites whose names happen to contain a brand (fixers that embed tweets in Discord, and so on).
+KNOWN_SITES = (
+    "opensearch.org", "redditch.gov.uk", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com",
+    "vxtiktok.com", "tnktok.com", "ddinstagram.com", "instagramez.com", "rxddit.com", "vxreddit.com",
+)
+
+# Two-letter endings that are real countries where big brands run local sites (google.de, amazon.co.jp).
+# Popular "vanity" endings (.io .gg .co .me .tv .cc .ly .to .ai) are left out: anyone can register those.
+COUNTRY_TLDS = frozenset(
+    "ae ar at au be bg br ca ch cl cn cz de dk eg es fi fr gr hk hu id ie il in it jp kr mx my nl no nz pe ph "
+    "pk pl pt ro rs ru sa se sg sk th tr tw ua uk vn za".split()
+)
+
+# Second-level endings under country domains (example.co.uk, example.ne.jp), for naming the real owner.
+SECOND_LEVEL = frozenset(
+    "co com net org gov edu ac me ltd plc nhs sch ne or go gr ed lg ad nic mil gob".split()
 )
 
 # Brand names shorter than this only match on look-alike characters, not one-letter typos,
@@ -172,7 +191,7 @@ def _within_one_edit(a: str, b: str) -> bool:
 
 def _owner(labels: list[str]) -> str:
     """Rough registrable domain (example.co.uk, example.com) without a public-suffix list."""
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in {"co", "com", "net", "org", "gov", "ac", "edu"}:
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL:
         return ".".join(labels[-3:])
     return ".".join(labels[-2:])
 
@@ -207,10 +226,10 @@ def _brand_warning(
 
     if text in names:
         if registrable:
-            if brand.country_sites and country:
+            if text in brand.country_sites and country:
                 return None  # google.com.br, amazon.fr: real country sites (not paypal.xyz)
             return f"Uses the name \"{text}\", but `{owner}` isn't {brand.name}'s site (`{real(text)}`)."
-        if brand.common_word or not FLAG_BRAND_WITH_EXTRA_WORDS:
+        if text in brand.common_words or not FLAG_BRAND_WITH_EXTRA_WORDS:
             return None
         return f"Has \"{text}\" in front, but the site really belongs to `{owner}`, not {brand.name}."
 
@@ -225,7 +244,7 @@ def _brand_warning(
         # An ordinary-word brand only counts as a separate word (apple-id-verify, not pineapple).
         words = {w for part in text.split("-") if part for w in _skeletons(part)}
         for name in names:
-            if len(name) >= 5 and (name in words if brand.common_word else any(name in s for s in skeletons)):
+            if len(name) >= 5 and (name in words if name in brand.common_words else any(name in s for s in skeletons)):
                 return f"Uses the name \"{name}\", but this isn't {brand.name}'s site (`{real(name)}`)."
     return None
 
@@ -234,13 +253,14 @@ def check_host(host: str | None) -> LookalikeReport:
     report = LookalikeReport()
     if not host:
         return report
-    host = host.lower().rstrip(".")
+    # NFKC first, as browsers do: full-width "ｄiscord.com" really opens discord.com.
+    host = unicodedata.normalize("NFKC", host).lower().rstrip(".")
     try:
         ipaddress.ip_address(host.strip("[]"))
         return report  # an IP address imitates nothing by name
     except ValueError:
         pass
-    if _is_official(host):
+    if _is_official(host) or any(host == k or host.endswith("." + k) for k in KNOWN_SITES):
         return report
 
     labels = host.split(".")
@@ -258,7 +278,7 @@ def check_host(host: str | None) -> LookalikeReport:
     checked, owner = _split_owner(labels)
     checked_shown = shown[: len(checked)]
     shared = any(owner.endswith("." + suffix) for suffix in SHARED_HOSTING)
-    country = not shared and len(labels[-1]) == 2
+    country = not shared and labels[-1] in COUNTRY_TLDS
     for i, text in enumerate(checked_shown):
         skeletons = _skeletons(text)
         registrable = i == len(checked_shown) - 1
@@ -277,7 +297,8 @@ def check_host(host: str | None) -> LookalikeReport:
             # Skip very short domains (t.co, x.com): they turn up inside ordinary names like x.com.br.
             # Skip the brand's own country sites (google.com.br, amazon.com.au).
             name = domain.split(".")[0]
-            if len(name) >= 3 and f".{domain}." in f".{host}" and owner.split(".")[0] != name:
+            own_country_site = name in brand.country_sites and country and owner.split(".")[0] == name
+            if len(name) >= 3 and f".{domain}." in f".{host}" and not own_country_site:
                 report.warnings.append(
                     f"Starts with `{domain}`, but the site really belongs to `{owner}`, not {brand.name}."
                 )

@@ -174,6 +174,9 @@ class Expander:
             if location is None:
                 return  # no redirect: this is where the link ends
             target = urljoin(current, location.strip()).replace(" ", "%20")
+            if urlsplit(target).scheme.lower() not in ("http", "https"):  # mailto:, javascript:, data:...
+                result.problem = "the short link points to something that isn't a web address"
+                return
             try:
                 nxt = normalize_url(target)
             except InvalidURL:
