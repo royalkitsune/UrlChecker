@@ -16,9 +16,9 @@ jobs:
     name: Tests and dependency scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"  # same as the server (Ubuntu 26.04)
           cache: pip
@@ -40,12 +40,12 @@ jobs:
       contents: read
       pull-requests: write  # lets gitleaks comment on the PR line that leaked a secret
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # scan the whole history, not just the last commit
 
       # Free for repositories on a personal account (an organization would need a licence key).
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
