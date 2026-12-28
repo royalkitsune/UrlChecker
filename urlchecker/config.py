@@ -21,6 +21,7 @@ class ConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
+    """Holds the bot's settings, which load_settings reads from environment variables."""
     discord_token: str
     safe_browsing_api_key: str
     user_cooldown_seconds: float = 30.0
@@ -67,6 +68,11 @@ def _number(name: str, default: float, cast=float):
 
 
 def load_settings() -> Settings:
+    """Reads the settings from environment variables and the local .env file.
+
+    Raises:
+        ConfigError: A required setting is missing, or a value is invalid.
+    """
     load_dotenv()
     guilds = os.getenv("DISCORD_GUILD_IDS", "").strip()
     try:

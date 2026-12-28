@@ -1,4 +1,4 @@
-"""Remember recent results so repeat scans of the same link don't use API quota."""
+"""Remembers recent results so that repeat scans of the same link don't use API quota."""
 
 from __future__ import annotations
 

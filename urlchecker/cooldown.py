@@ -21,18 +21,18 @@ class DailyCounter:
         self.count = 0
 
     def available(self, wanted: int = 1) -> bool:
-        """True when ``wanted`` more uses fit today (a limit of 0 means no cap)."""
+        """Checks whether ``wanted`` more uses fit today. A limit of 0 means no cap."""
         self._roll_day()
         return self.limit <= 0 or self.count + wanted <= self.limit
 
     def record(self, uses: int = 1) -> str:
-        """Count ``uses`` against today and return the day they were counted on."""
+        """Counts ``uses`` against today and returns the day they were counted on."""
         self._roll_day()
         self.count += uses
         return self._day
 
     def release(self, day: str, uses: int = 1) -> None:
-        """Give back uses recorded on ``day`` that turned out not to count."""
+        """Gives back uses recorded on ``day`` that turned out not to count."""
         self._roll_day()
         if day == self._day:  # after midnight the old day's uses are already gone
             self.count = max(0, self.count - uses)
@@ -45,6 +45,7 @@ class DailyCounter:
 
 
 class RateLimiter:
+    """Applies a cooldown to each user and a daily cap that all users share."""
     def __init__(
         self,
         cooldown_seconds: float,
@@ -58,16 +59,17 @@ class RateLimiter:
         self._last_use: dict[int, float] = {}
 
     def retry_after(self, user_id: int) -> float:
-        """Seconds until ``user_id`` may scan again (0 when allowed now)."""
+        """Gets the seconds until ``user_id`` can scan again, or 0 if they can scan now."""
         last = self._last_use.get(user_id)
         if last is None:
             return 0.0
         return max(0.0, self.cooldown_seconds - (self._clock() - last))
 
     def daily_limit_reached(self, wanted: int = 1) -> bool:
-        """True when ``wanted`` more scans would go over today's cap."""
+        """Checks whether ``wanted`` more scans would go over today's cap."""
         return not self.daily.available(wanted)
 
     def record(self, user_id: int, scans: int = 1) -> None:
+        """Starts the user's cooldown and counts ``scans`` against today's cap."""
         self._last_use[user_id] = self._clock()
         self.daily.record(scans)

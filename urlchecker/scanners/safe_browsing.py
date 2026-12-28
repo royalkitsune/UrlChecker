@@ -36,6 +36,7 @@ ADVISORY = "[Advisory provided by Google](https://developers.google.com/safe-bro
 
 
 def build_request(url: str) -> dict:
+    """Builds the request body for the Lookup API."""
     return {
         "client": {"clientId": "urlchecker-discord-bot", "clientVersion": "1.0.0"},
         "threatInfo": {
@@ -51,12 +52,16 @@ TRANSPARENCY_REPORT = "https://transparencyreport.google.com/safe-browsing/searc
 
 
 def report_url(url: str) -> str | None:
-    """Google's free public page with Safe Browsing's status and history for a site."""
+    """Gets the link to Google's free public page about a site's Safe Browsing status.
+
+    Returns None if the link is too long for an embed field.
+    """
     link = TRANSPARENCY_REPORT + quote(url, safe="")
     return link if len(link) <= 800 else None  # a longer link wouldn't fit in the embed field
 
 
 def parse_response(url: str, payload: dict) -> ScanResult:
+    """Converts a Lookup API response to a ``ScanResult``."""
     matches = payload.get("matches") or []
     if not matches:
         return ScanResult(
@@ -91,6 +96,7 @@ def _seconds(duration: str | None) -> float | None:
 
 
 class SafeBrowsingScanner(HttpScanner):
+    """Checks URLs against Google Safe Browsing."""
     name = "Google Safe Browsing"
 
     def __init__(self, api_key: str, session: aiohttp.ClientSession | None = None, timeout: float = 10.0):

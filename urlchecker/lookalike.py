@@ -1,4 +1,4 @@
-"""Spot addresses that imitate well-known sites: paypa1.com, dlscord.com, аpple.com (with a
+"""Spots addresses that imitate well-known sites: paypa1.com, dlscord.com, аpple.com (with a
 Cyrillic "а"), paypal.com.login-check.xyz and similar.
 
 Everything runs locally, with no API calls or quota. The result is advice shown next to the
@@ -20,6 +20,7 @@ FLAG_BRAND_WITH_EXTRA_WORDS = True
 
 @dataclass(frozen=True)
 class Brand:
+    """Describes a site that scammers imitate."""
     name: str
     domains: tuple[str, ...]          # the brand's real sites; these and their subdomains are never flagged
     labels: tuple[str, ...] = ()      # names to compare against; defaults to each domain's first part
@@ -29,6 +30,7 @@ class Brand:
     common_words: tuple[str, ...] = ()   # names that are ordinary words (apple): only flagged as a separate word
 
     def names(self) -> tuple[str, ...]:
+        """Gets the names to compare host names against."""
         return self.labels or tuple(dict.fromkeys(d.split(".")[0] for d in self.domains))
 
 
@@ -137,11 +139,13 @@ ALLOWED_MIXES = (
 
 @dataclass
 class LookalikeReport:
+    """Holds what the lookalike check found for one host name."""
     warnings: list[str] = field(default_factory=list)  # signs of imitation
     notes: list[str] = field(default_factory=list)     # neutral facts, e.g. an international address
 
     @property
     def suspicious(self) -> bool:
+        """Checks whether there is at least one warning."""
         return bool(self.warnings)
 
 
@@ -177,7 +181,7 @@ def _skeletons(label: str) -> set[str]:
 
 
 def _within_one_edit(a: str, b: str) -> bool:
-    """True if ``a`` and ``b`` differ by one insertion, deletion, substitution or swap of neighbours."""
+    """Checks whether ``a`` and ``b`` differ by one insertion, deletion, substitution or swap of neighbours."""
     if a == b or abs(len(a) - len(b)) > 1:
         return False
     if len(a) == len(b):
@@ -190,7 +194,7 @@ def _within_one_edit(a: str, b: str) -> bool:
 
 
 def _owner(labels: list[str]) -> str:
-    """Rough registrable domain (example.co.uk, example.com) without a public-suffix list."""
+    """Guesses the registrable domain (example.co.uk, example.com) without a public-suffix list."""
     if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL:
         return ".".join(labels[-3:])
     return ".".join(labels[-2:])
@@ -214,8 +218,9 @@ def _split_owner(labels: list[str]) -> tuple[list[str], str]:
 def _brand_warning(
     brand: Brand, text: str, skeletons: set[str], registrable: bool, owner: str, country: bool = False,
 ) -> str | None:
-    """Why ``text`` (one part of a host name) imitates ``brand``, or None. The closest kind of
-    match wins, checked across all the brand's names: the exact name on someone else's site,
+    """Explains why ``text`` (one part of a host name) imitates ``brand``, or returns None.
+
+    The closest kind of match wins, checked across all the brand's names: the exact name on someone else's site,
     look-alike characters, a typo, then the name joined to other words.
     ``registrable`` means ``text`` is the site's own name (the "paypal" of paypal.co.uk), and
     ``country`` that it sits on a country domain (.de, .com.br), where brands run real sites."""
@@ -250,6 +255,10 @@ def _brand_warning(
 
 
 def check_host(host: str | None) -> LookalikeReport:
+    """Checks a host name for signs that it imitates a well-known site.
+
+    The report is empty for a missing host, an IP address, and official or known sites.
+    """
     report = LookalikeReport()
     if not host:
         return report

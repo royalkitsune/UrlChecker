@@ -24,9 +24,9 @@ log = logging.getLogger(__name__)
 # message at 10 embeds and 6,000 characters in total.
 MAX_LINKS_PER_MESSAGE = 5
 
-# How long the bot waits for each link's slow scanners (urlscan.io) before giving up.
-# The scanner has its own polling limit (90 s by default); bot.py sets this a minute above
-# it, so the scanner's own "taking a while" answer, with its report link, normally wins.
+# How long the bot waits for each link's slow scanners (urlscan.io) before giving up. This value is
+# only the default: bot.py passes the urlscan.io time limit (90 s by default) plus one minute, so the
+# scanner's own "taking a while" answer, with its report link, normally wins.
 SLOW_TIMEOUT = 150.0
 
 SCANNING = "⏳ Scanning the live page... (usually under a minute)"
@@ -50,6 +50,8 @@ async def run_scanners(scanners: list[Scanner], url: str) -> tuple[list[ScanResu
 
 
 class ScanCog(commands.Cog):
+    """Provides the /scan command and the "Scan links" message command."""
+
     def __init__(
         self,
         bot: discord.Bot,
@@ -73,6 +75,7 @@ class ScanCog(commands.Cog):
         url: discord.Option(str, description="The link to check", max_length=2048),
         private: discord.Option(bool, description="Only show the result to you", default=False),
     ):
+        """Checks the link that the user typed and replies with the result."""
         try:
             clean = normalize_url(url)
         except InvalidURL as exc:
@@ -82,6 +85,7 @@ class ScanCog(commands.Cog):
 
     @discord.message_command(name="Scan links")
     async def scan_message(self, ctx: discord.ApplicationContext, message: discord.Message):
+        """Checks the links in a message and shows the result only to the person who asked."""
         # Message commands receive the message's text even without the privileged
         # message-content intent, so the bot never reads chat on its own.
         urls = extract_urls(message.content, MAX_LINKS_PER_MESSAGE)
@@ -103,12 +107,12 @@ class ScanCog(commands.Cog):
         self.limiter.record(ctx.author.id, len(urls))
         await ctx.defer(ephemeral=private)
 
-        # Find where short links (such as bit.ly) really lead, so that the threat scanners check
+        # Step 1: find where short links (such as bit.ly) really lead, so the threat scanners check
         # the destination instead of the short link. A normal link maps to itself.
         expansions = await asyncio.gather(*(self._expand(u) for u in urls))
         targets = {u: e.final for u, e in zip(urls, expansions)}
 
-        # Step 1: the fast scanners (Safe Browsing) answer in about a second. Each distinct
+        # Step 2: the fast scanners (Safe Browsing) answer in about a second. Each distinct
         # destination is scanned once, however many links lead to it.
         unique = list(dict.fromkeys(targets.values()))
         fast = dict(zip(unique, await asyncio.gather(*(run_scanners(self.fast, t) for t in unique))))
@@ -125,7 +129,7 @@ class ScanCog(commands.Cog):
                 lookalike=check_host(urlsplit(e.final).hostname),
             )
 
-        # Step 2: a link a fast scanner flagged is done; only the rest go to the slow,
+        # Step 3: a link that a fast scanner flagged is done. Only the rest go to the slow,
         # quota-limited scanners, so a known-bad link never spends urlscan quota.
         pending = []
         for url, report in reports.items():
@@ -141,7 +145,7 @@ class ScanCog(commands.Cog):
         if not pending or message is None:
             return
 
-        # Step 3: run the slow scanners, then edit the same message once.
+        # Step 4: run the slow scanners, then edit the same message once.
         # Each link gets its own time limit, so one slow site doesn't hide the others' results.
         # Links that lead to the same place share one live scan, so quota isn't spent twice.
         slow_targets = list(dict.fromkeys(targets[u] for u in pending))
@@ -232,6 +236,7 @@ class ScanCog(commands.Cog):
             return None
 
     def cog_unload(self):
+        """Closes the HTTP sessions of the scanners and the expander."""
         for scanner in self.scanners:
             self.bot.loop.create_task(scanner.close())
         if self.expander is not None:

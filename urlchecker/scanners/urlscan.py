@@ -34,8 +34,9 @@ USER_AGENT = "UrlCheckerBot/1.1 (+https://github.com/royalkitsune/UrlChecker)"
 TAG = "urlchecker-bot"
 VISIBILITIES = ("private", "unlisted", "public")
 
-# urlscan scores a page from -100 (legitimate) to 100 (malicious). Anything above
-# this, or any category such as "phishing", counts as flagged.
+# urlscan scores a page from -100 (legitimate) to 100 (malicious). The bot follows urlscan's overall
+# "malicious" verdict. Only if that verdict is missing does a score above this value, or any category
+# such as "phishing", count as flagged.
 FLAG_SCORE = 0
 
 REUSED = "Reused a scan from the last {window} that flagged this link."
@@ -86,6 +87,7 @@ def _hosting_company(asnname: str) -> str:
 
 
 def parse_result(url: str, uuid: str, data: dict) -> ScanResult:
+    """Converts a urlscan.io result to a ``ScanResult``. Only a flagged result can be cached."""
     verdicts = data.get("verdicts") or {}
     overall = verdicts.get("overall") or {}
     mine = verdicts.get("urlscan") or {}
@@ -148,6 +150,7 @@ class _AcceptedError(ScanError):
 
 
 class UrlscanScanner(HttpScanner):
+    """Checks a link with a live urlscan.io scan, or reuses a recent scan that flagged it."""
     name = "urlscan.io"
     slow = True
 
@@ -197,14 +200,13 @@ class UrlscanScanner(HttpScanner):
             raise ScanError("urlscan.io sent an unexpected reply. Try again later.") from exc
 
     async def _reuse(self, url: str, deadline: float) -> ScanResult | None:
-        """Return a recent scan of exactly this link that flagged it, if there is one.
+        """Returns a recent scan of exactly this link that flagged it, if there is one.
 
         Only a flagged result is reused. A "clean" result can't be trusted later: someone can
         get a page scanned while it looks harmless (through this bot or on the website), then
         swap in a phishing page. So clean links always get a fresh scan, and reuse saves quota
-        and time on links that are already known to be bad. Reuse
-        is skipped when the daily scan budget is used up. Any problem here just means a
-        fresh scan, so it never blocks the user.
+        and time on links that are already known to be bad. Reuse is skipped when the daily scan
+        budget is used up. Any problem here only means a fresh scan, so it never blocks the user.
         """
         if self.reuse_hours <= 0 or self._clock() < self._paused_until:
             return None
@@ -249,7 +251,7 @@ class UrlscanScanner(HttpScanner):
         return None
 
     async def _submit(self, url: str) -> str | ScanResult:
-        """Start a scan. Returns its id, or a final result when urlscan refuses the link."""
+        """Starts a scan. Returns its ID, or a final result if urlscan refuses the link."""
         async with self._semaphore:
             if self._clock() < self._paused_until:
                 raise ScanError("Live scan limit reached. Try again later.")
