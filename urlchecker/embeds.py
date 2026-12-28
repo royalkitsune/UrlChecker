@@ -1,4 +1,4 @@
-"""Turn scan results into Discord embeds."""
+"""Turns scan results into Discord embeds."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ def defang(url: str) -> str:
 
 
 def overall_verdict(results: list[ScanResult]) -> Verdict:
+    """Combines the verdicts: any malicious result wins, then any safe one, else unknown."""
     verdicts = {r.verdict for r in results}
     if Verdict.MALICIOUS in verdicts:
         return Verdict.MALICIOUS
@@ -60,12 +61,12 @@ def build_embed(
     expansion: Expansion | None = None,
     lookalike: LookalikeReport | None = None,
 ) -> discord.Embed:
-    """One embed for one link. ``notes`` are extra (name, text) fields that don't
-    change the verdict, such as "scanning..." or "skipped". ``incomplete`` means a main
-    scanner failed, so a clean result can't be called safe.
+    """Builds the embed for one link.
 
-    ``lookalike`` warnings are shown first but never change the verdict: they're one more
-    thing to weigh, not a judgement (Kit's call)."""
+    ``notes`` are extra (name, text) fields that don't change the verdict, such as "scanning..." or
+    "skipped". ``incomplete`` means that a main scanner failed, so a clean result can't be called
+    safe. ``lookalike`` warnings are shown first but never change the verdict: they're one more
+    thing to weigh, not a judgment (Kit's decision)."""
     verdict = overall_verdict(results) if results else Verdict.UNKNOWN
     if incomplete and verdict is Verdict.SAFE:
         verdict = Verdict.UNKNOWN
@@ -121,7 +122,7 @@ def _shorten_line(line: str, limit: int) -> str:
 
 
 def fit_to_message(embeds: list[discord.Embed]) -> list[discord.Embed]:
-    """Shorten fields until all embeds fit in one Discord message.
+    """Shortens fields until all embeds fit in one Discord message.
 
     Each long field keeps its first line (the verdict) and last line (the report link); the
     lines in between go first. Only several long links with full urlscan.io details need it.

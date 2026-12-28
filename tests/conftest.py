@@ -5,7 +5,7 @@ from aiohttp import web
 
 @asynccontextmanager
 async def serve(app: web.Application):
-    """Run ``app`` on a free local port and yield its base URL, e.g. http://127.0.0.1:41234."""
+    """Runs ``app`` on a free local port and yields its base URL, e.g. http://127.0.0.1:41234."""
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)

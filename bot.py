@@ -1,4 +1,4 @@
-"""Entry point: python bot.py"""
+"""Starts the bot. Run it with `python bot.py`."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from urlchecker.scanners import CachedScanner, SafeBrowsingScanner, Scanner, Url
 
 
 def main() -> None:
+    """Loads the settings, builds the scanners, and runs the bot until it stops."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         settings = load_settings()
@@ -26,7 +27,7 @@ def main() -> None:
     # debug_guilds registers the commands per server so they show up instantly; empty = global.
     bot = discord.Bot(intents=discord.Intents(guilds=True), debug_guilds=list(settings.guild_ids) or None)
 
-    # Results are reused for 5 minutes so repeat scans of a link don't use API quota.
+    # Results are reused for up to 5 minutes, so that repeat scans of a link don't use API quota.
     scanners: list[Scanner] = [CachedScanner(SafeBrowsingScanner(settings.safe_browsing_api_key), ttl=300)]
     if settings.urlscan_api_key:
         # The live page scan runs only for links Safe Browsing didn't flag. Flagged results are
@@ -44,7 +45,8 @@ def main() -> None:
         logging.info("urlscan.io disabled: URLSCAN_API_KEY is not set")
 
     limiter = RateLimiter(settings.user_cooldown_seconds, settings.daily_scan_limit)
-    # Give the live scan its polling time plus a minute for the search, submit and HTTP calls.
+    # The scanner limits itself to urlscan_timeout_seconds. The extra minute is a margin for
+    # requests that run past that limit.
     # Short links are followed (known shortener services only) so the scanners see the real destination.
     bot.add_cog(ScanCog(bot, scanners, limiter, slow_timeout=settings.urlscan_timeout_seconds + 60, expander=Expander()))
 

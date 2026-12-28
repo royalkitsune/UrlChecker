@@ -15,6 +15,7 @@ import aiohttp
 
 
 class Verdict(enum.Enum):
+    """The outcome of a scan."""
     SAFE = "safe"            # the backend checked and found nothing
     MALICIOUS = "malicious"  # the backend flagged the URL
     UNKNOWN = "unknown"      # the backend could not decide
@@ -22,6 +23,7 @@ class Verdict(enum.Enum):
 
 @dataclass
 class ScanResult:
+    """Holds one scanner's answer for one URL."""
     scanner: str
     url: str
     verdict: Verdict
@@ -37,6 +39,7 @@ class ScanError(Exception):
 
 
 class Scanner(abc.ABC):
+    """Base class for scanning backends."""
     name: str = "scanner"
     # A slow scanner (for example urlscan.io, which loads the page in a real browser)
     # runs after the fast ones, and only for links none of them flagged.
@@ -44,10 +47,10 @@ class Scanner(abc.ABC):
 
     @abc.abstractmethod
     async def scan(self, url: str) -> ScanResult:
-        """Check ``url`` and return a result, or raise ``ScanError``."""
+        """Checks ``url`` and returns a result, or raises ``ScanError``."""
 
     async def close(self) -> None:  # pragma: no cover - optional hook
-        """Release any resources held by the backend."""
+        """Releases any resources that the backend holds."""
 
 
 class HttpScanner(Scanner):

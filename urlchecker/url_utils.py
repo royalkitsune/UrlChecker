@@ -1,4 +1,4 @@
-"""Validation and normalisation of user-supplied URLs."""
+"""Validates and normalizes user-supplied URLs."""
 
 from __future__ import annotations
 
@@ -13,7 +13,11 @@ class InvalidURL(ValueError):
 
 
 def normalize_url(raw: str) -> str:
-    """Return a clean http(s) URL, adding ``http://`` when no scheme is given."""
+    """Returns a clean http(s) URL, adding ``http://`` when no scheme is given.
+
+    Raises:
+        InvalidURL: The input isn't a link that can be checked. The message is safe to show.
+    """
     text = raw.strip().strip("<>")  # Discord users often wrap links in <> to hide previews
     if not text:
         raise InvalidURL("Please give me a URL to check.")

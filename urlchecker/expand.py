@@ -45,6 +45,7 @@ SHORTENERS = frozenset({
 
 
 def is_shortener(host: str | None, shorteners: frozenset[str] = SHORTENERS) -> bool:
+    """Checks whether ``host`` is a known link shortener, with or without "www."."""
     if not host:
         return False
     host = host.lower().rstrip(".")
@@ -81,12 +82,18 @@ class PublicOnlyResolver(AbstractResolver):
         self._inner = inner or aiohttp.ThreadedResolver()
 
     async def resolve(self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET) -> list[ResolveResult]:
+        """Resolves ``host`` and returns only its public addresses.
+
+        Raises:
+            BlockedAddress: The host has no public address.
+        """
         results = [r for r in await self._inner.resolve(host, port, family) if is_public_ip(r["host"])]
         if not results:
             raise BlockedAddress(f"{host} has no public address")
         return results
 
     async def close(self) -> None:
+        """Closes the wrapped resolver."""
         await self._inner.close()
 
 
@@ -101,10 +108,12 @@ class Expansion:
 
     @property
     def expanded(self) -> bool:
+        """Checks whether the link led somewhere else."""
         return self.final != self.url
 
 
 class Expander:
+    """Follows short links to find where they lead."""
     def __init__(
         self,
         shorteners: frozenset[str] = SHORTENERS,
@@ -149,7 +158,7 @@ class Expander:
         return self._session
 
     async def expand(self, url: str) -> Expansion:
-        """Follow ``url`` while it points at a short-link service. Never raises."""
+        """Follows ``url`` while it points at a short-link service. Never raises."""
         result = Expansion(url, url)
         if not self._may_fetch(url):
             return result
@@ -196,7 +205,7 @@ class Expander:
         result.problem = f"the short link redirects more than {self.max_hops} times"
 
     async def _location(self, url: str) -> str | None:
-        """The redirect target of ``url``, or None if it doesn't redirect."""
+        """Gets the redirect target of ``url``, or None if it doesn't redirect."""
         session = self._get_session()
         for method in ("HEAD", "GET"):  # some shorteners only redirect on GET
             # GET never reads the body: the response is closed as soon as headers arrive.
@@ -206,5 +215,6 @@ class Expander:
         return None
 
     async def close(self) -> None:
+        """Closes the HTTP session."""
         if self._session is not None and not self._session.closed:
             await self._session.close()
