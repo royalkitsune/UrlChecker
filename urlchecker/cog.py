@@ -103,8 +103,8 @@ class ScanCog(commands.Cog):
         self.limiter.record(ctx.author.id, len(urls))
         await ctx.defer(ephemeral=private)
 
-        # Step 0: follow short links (bit.ly...) so the scanners check where they really go,
-        # and look for addresses imitating well-known sites. Both are local and use no quota.
+        # Find where short links (such as bit.ly) really lead, so that the threat scanners check
+        # the destination instead of the short link. A normal link maps to itself.
         expansions = await asyncio.gather(*(self._expand(u) for u in urls))
         targets = {u: e.final for u, e in zip(urls, expansions)}
 
